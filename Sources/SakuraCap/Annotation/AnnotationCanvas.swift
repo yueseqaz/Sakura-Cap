@@ -143,7 +143,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     /// Optional watermark rendered above the base image and below drawing annotations.
     var watermark: WatermarkConfiguration? {
         didSet {
-            updateWatermarkFieldFrame()
             needsDisplay = true
         }
     }
@@ -164,8 +163,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
     private var activeField: NSTextField?
-    private var watermarkField: NSTextField?
-    private var watermarkFieldImageRect: CGRect?
     private var pendingTextPoint: CGPoint = .zero
     private var awaitingTextSelectionClick = false
     private(set) var cropRect: CGRect? // 图片坐标
@@ -206,16 +203,10 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     private var panStartView: CGPoint = .zero
     private var panStartOffset: CGPoint = .zero
     private enum DragState: Equatable { case none, move, handle(Int) }
-    private enum WatermarkDrag { case move, rotate, resize(Int), sphere }
-    private var watermarkEditing = false
+    private enum WatermarkDrag { case move }
+    private(set) var watermarkEditing = false
     private var watermarkDrag: WatermarkDrag?
     private var watermarkDragOffset: CGPoint = .zero
-    private var watermarkDragStartScale: CGFloat = 1
-    private var watermarkDragStartDistance: CGFloat = 1
-    private var watermarkSphereStartPoint: CGPoint = .zero
-    private var watermarkSphereStartRotation: CGFloat = 0
-    private var watermarkSphereStartTilt: CGFloat = 0
-    private var watermarkSphereStartSpacing: CGFloat = 1.8
 
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
 
@@ -257,9 +248,15 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         // 53 = Esc
-        if event.keyCode == 53, recognitionAction != nil || isPickingColor || isMeasuring || measureStart != nil {
-            cancelTransient()
-            return
+        if event.keyCode == 53 {
+            if watermarkEditing {
+                endWatermarkEditing()
+                return
+            }
+            if recognitionAction != nil || isPickingColor || isMeasuring || measureStart != nil {
+                cancelTransient()
+                return
+            }
         }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
@@ -476,7 +473,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
                                                                      height: imageSize.height * displayScale)),
                       from: .zero, operation: .sourceOver, fraction: 1)
         }
-        if watermarkEditing, watermark != nil { drawWatermarkSelection() }
         var all = annotations
         if let current { all.append(current) }
         for annotation in all { draw(annotation) }
@@ -941,88 +937,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
                        y: center.y + dx * sin(radians) + dy * cos(radians))
     }
 
-    private func watermarkCorners(_ rect: CGRect, rotation: CGFloat) -> [CGPoint] {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        return [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-                CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
-            .map { watermarkRotatedPoint($0, around: center, degrees: rotation) }
-    }
-
-    private func watermarkRotationHandle(_ rect: CGRect, rotation: CGFloat) -> CGPoint {
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        let top = CGPoint(x: rect.midX, y: rect.minY - 28 / max(displayScale, 0.01))
-        return watermarkRotatedPoint(top, around: center, degrees: rotation)
-    }
-
-    private func drawWatermarkSphere(at point: CGPoint) {
-        let radius = 16 / max(displayScale, 0.01)
-        let viewPoint = self.viewPoint(point)
-        let sphere = NSRect(x: viewPoint.x - radius * displayScale,
-                            y: viewPoint.y - radius * displayScale,
-                            width: radius * 2 * displayScale,
-                            height: radius * 2 * displayScale)
-        let gradient = NSGradient(colors: [NSColor.white.withAlphaComponent(0.95),
-                                            NSColor.controlAccentColor,
-                                            NSColor.controlAccentColor.withAlphaComponent(0.45)])
-        gradient?.draw(in: sphere, relativeCenterPosition: CGPoint(x: -0.35, y: -0.4))
-        let clip = NSBezierPath(ovalIn: sphere)
-        NSGraphicsContext.saveGraphicsState()
-        clip.addClip()
-        NSColor.white.withAlphaComponent(0.35).setStroke()
-        let latitude = NSBezierPath(ovalIn: sphere.insetBy(dx: 2 * displayScale,
-                                                            dy: radius * 0.7 * displayScale))
-        latitude.lineWidth = max(0.7, displayScale)
-        latitude.stroke()
-        NSColor.white.withAlphaComponent(0.28).setStroke()
-        let longitude = NSBezierPath(ovalIn: sphere.insetBy(dx: radius * 0.62 * displayScale,
-                                                             dy: 2 * displayScale))
-        longitude.lineWidth = max(0.7, displayScale)
-        longitude.stroke()
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.white.withAlphaComponent(0.8).setFill()
-        NSBezierPath(ovalIn: NSRect(x: sphere.minX + sphere.width * 0.23,
-                                    y: sphere.minY + sphere.height * 0.22,
-                                    width: sphere.width * 0.16,
-                                    height: sphere.height * 0.16)).fill()
-        NSColor.controlAccentColor.withAlphaComponent(0.95).setStroke()
-        let border = NSBezierPath(ovalIn: sphere)
-        border.lineWidth = max(1, displayScale)
-        border.stroke()
-    }
-
-    private func drawWatermarkSelection() {
-        guard let config = watermark else { return }
-        let rect = watermarkRect(config)
-        let corners = watermarkCorners(rect, rotation: config.rotation).map(viewPoint)
-        let border = NSBezierPath()
-        border.move(to: corners[0])
-        for corner in corners.dropFirst() { border.line(to: corner) }
-        border.close()
-        border.lineWidth = 1
-        border.setLineDash([5, 3], count: 2, phase: 0)
-        NSColor.controlAccentColor.setStroke()
-        border.stroke()
-        let top = viewPoint(watermarkRotatedPoint(CGPoint(x: rect.midX, y: rect.minY),
-                                                  around: CGPoint(x: rect.midX, y: rect.midY),
-                                                  degrees: config.rotation))
-        let handle = viewPoint(watermarkRotationHandle(rect, rotation: config.rotation))
-        let stem = NSBezierPath()
-        stem.move(to: top)
-        stem.line(to: handle)
-        stem.lineWidth = 1
-        NSColor.controlAccentColor.setStroke()
-        stem.stroke()
-        drawWatermarkSphere(at: watermarkRotationHandle(rect, rotation: config.rotation))
-        for corner in corners {
-            let point = corner
-            let cornerKnob = NSBezierPath(ovalIn: NSRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10))
-            NSColor.white.setFill()
-            cornerKnob.fill()
-            NSColor.controlAccentColor.setStroke()
-            cornerKnob.stroke()
-        }
-    }
-
     func applyColor(_ c: NSColor) {
         color = c
         var didChange = false
@@ -1202,7 +1116,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     func endWatermarkEditing() {
-        commitWatermarkText()
         watermarkEditing = false
         watermarkDrag = nil
         watermarkDragOffset = .zero
@@ -1214,66 +1127,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     func previewWatermark(_ value: WatermarkConfiguration) {
         watermark = value
         onChange?()
-    }
-
-    func beginWatermarkTextEditing() {
-        guard let config = watermark else { return }
-        commitActiveField(switchToSelection: false)
-        commitWatermarkText()
-        watermarkEditing = true
-        selectedIndex = nil
-        window?.makeKey()
-        let rect = watermarkRect(config)
-        watermarkFieldImageRect = rect
-        let field = NSTextField(frame: watermarkFieldFrame(rect))
-        field.stringValue = config.text
-        field.font = NSFont.systemFont(ofSize: max(12, config.fontSize * displayScale),
-                                       weight: NSFont.Weight(rawValue: max(-1, min(1, config.fontWeight))))
-        field.textColor = config.color
-        field.backgroundColor = NSColor.black.withAlphaComponent(0.16)
-        field.isBordered = true
-        field.focusRingType = .none
-        field.alignment = .center
-        field.placeholderString = L("输入水印文字")
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.delegate = self
-        addSubview(field)
-        watermarkField = field
-        window?.makeFirstResponder(field)
-        field.selectText(nil)
-        updateWatermarkFieldFrame()
-        needsDisplay = true
-    }
-
-    private func watermarkFieldFrame(_ rect: CGRect) -> NSRect {
-        let viewRect = NSRect(origin: viewPoint(rect.origin),
-                              size: CGSize(width: rect.width * displayScale,
-                                           height: rect.height * displayScale))
-        return viewRect.insetBy(dx: 2, dy: 2)
-    }
-
-    private func updateWatermarkFieldFrame() {
-        guard let watermarkField, let config = watermark else { return }
-        let rect = watermarkFieldImageRect ?? watermarkRect(config)
-        watermarkField.frame = watermarkFieldFrame(rect)
-        watermarkField.font = NSFont.systemFont(ofSize: max(12, config.fontSize * displayScale),
-                                                weight: NSFont.Weight(rawValue: max(-1, min(1, config.fontWeight))))
-        watermarkField.textColor = config.color
-    }
-
-    private func commitWatermarkText() {
-        guard let field = watermarkField else { return }
-        let text = field.stringValue
-        watermarkField = nil
-        watermarkFieldImageRect = nil
-        field.delegate = nil
-        field.removeFromSuperview()
-        guard var config = watermark else { return }
-        config.text = text
-        watermark = config
-        onChange?()
-        needsDisplay = true
     }
 
     /// 取区域像素：优先底图裁剪；否则向覆盖层要「窗口之下」的截图。
@@ -1289,10 +1142,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     // MARK: 鼠标
 
     override func mouseDown(with event: NSEvent) {
-        if watermarkField != nil {
-            commitWatermarkText()
-            return
-        }
         if activeField != nil {
             commitActiveField()
             // The click that ends editing only commits the text. Do not let
@@ -1319,40 +1168,15 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         if watermarkEditing, let config = watermark {
             let rect = watermarkRect(config)
             let center = CGPoint(x: rect.midX, y: rect.midY)
-            let handle = watermarkRotationHandle(rect, rotation: config.rotation)
-            let sphereRadius = 20 / max(displayScale, 0.01)
-            if hypot(point.x - handle.x, point.y - handle.y) <= sphereRadius {
-                pushUndo()
-                watermarkDrag = .sphere
-                watermarkSphereStartPoint = point
-                watermarkSphereStartRotation = config.rotation
-                watermarkSphereStartTilt = config.tilt
-                watermarkSphereStartSpacing = config.spacing
-                return
-            }
             let radius = 14 / max(displayScale, 0.01)
-            let corners = watermarkCorners(rect, rotation: config.rotation)
-            if let corner = corners.enumerated().first(where: {
-                hypot(point.x - $0.element.x, point.y - $0.element.y) <= radius
-            }) {
-                pushUndo()
-                watermarkDrag = .resize(corner.offset)
-                watermarkDragStartScale = config.scale
-                watermarkDragStartDistance = max(1, hypot(point.x - rect.midX, point.y - rect.midY))
-                return
-            }
             let unrotatedPoint = watermarkRotatedPoint(point, around: center, degrees: -config.rotation)
+            // 水印编辑模式下：点水印本体拖动挪位置；文字/旋转/大小都在工具栏上方参数条里改
             if rect.insetBy(dx: -radius, dy: -radius).contains(unrotatedPoint) {
-                if event.clickCount >= 2 {
-                    beginWatermarkTextEditing()
-                    return
-                }
                 pushUndo()
                 watermarkDrag = .move
                 watermarkDragOffset = CGPoint(x: point.x - rect.midX, y: point.y - rect.midY)
                 return
             }
-            endWatermarkEditing()
         }
         // The canvas may be larger than a small screenshot. Do not create
         // annotations in the editor's empty area outside the source image.
@@ -1480,21 +1304,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
                                      y: point.y - watermarkDragOffset.y)
                 config.customPosition = CGPoint(x: max(0, min(1, center.x / max(imageSize.width, 1))),
                                                 y: max(0, min(1, center.y / max(imageSize.height, 1))))
-            case .rotate:
-                let angle = atan2(point.y - rect.midY, point.x - rect.midX) * 180 / .pi + 90
-                config.rotation = max(-180, min(180, angle))
-            case .resize:
-                let distance = hypot(point.x - rect.midX, point.y - rect.midY)
-                let ratio = max(0.25, min(6, distance / watermarkDragStartDistance))
-                config.scale = max(0.25, min(6, watermarkDragStartScale * ratio))
-            case .sphere:
-                let dx = point.x - watermarkSphereStartPoint.x
-                let dy = point.y - watermarkSphereStartPoint.y
-                config.rotation = max(-180, min(180, watermarkSphereStartRotation + dx * 0.7))
-                config.tilt = max(-45, min(45, watermarkSphereStartTilt + dy * 0.45))
-                if config.mode == .tiled {
-                    config.spacing = max(1, min(4, watermarkSphereStartSpacing + dy * 0.012))
-                }
             }
             watermark = config
             onChange?()
@@ -1565,35 +1374,19 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
                                textWidth: annotation.textWidth ?? rect.width)
     }
 
-    /// Corner dragging scales the text box and its font together. This keeps
-    /// the visual proportions intact while the changed width still controls
-    /// the same character wrapping behavior as normal text editing.
+    /// 对角等比缩放：以对角为支点，按光标到支点的距离比例同时缩放文字框与字号，
+    /// 四个角、四个方向都跟手。字号上限与参数条字号滑条一致（112）。
     private func resizeTextAnnotation(at index: Int, handle: Int, to point: CGPoint) {
         guard let start = textResizeStart, start.index == index, start.handle == handle,
               annotations.indices.contains(index), annotations[index].points.first != nil else { return }
         let bounds = textBounds
         let minimumWidth = min(24, max(1, bounds.width))
-        let horizontalScale: CGFloat
-        let verticalScale: CGFloat
-        if handle == 0 || handle == 3 {
-            horizontalScale = (start.rect.maxX - point.x) / max(1, start.rect.width)
-        } else {
-            horizontalScale = (point.x - start.rect.minX) / max(1, start.rect.width)
-        }
-        if handle == 0 || handle == 1 {
-            verticalScale = (start.rect.maxY - point.y) / max(1, start.rect.height)
-        } else {
-            verticalScale = (point.y - start.rect.minY) / max(1, start.rect.height)
-        }
-        // Use the axis that moved farther from its starting size so either
-        // horizontal or vertical corner dragging can enlarge or shrink it.
-        let rawScale = abs(horizontalScale - 1) >= abs(verticalScale - 1)
-            ? horizontalScale : verticalScale
-        let scale = min(4, max(0.25, rawScale))
-        let fontSize = min(112, max(8, start.fontSize * scale))
-        let scaledWidth = min(bounds.width, max(minimumWidth, start.textWidth * scale))
         let anchorX = (handle == 0 || handle == 3) ? start.rect.maxX : start.rect.minX
         let anchorY = (handle == 0 || handle == 1) ? start.rect.maxY : start.rect.minY
+        let startDistance = max(1, hypot(start.rect.width, start.rect.height))
+        let scale = max(0.15, hypot(point.x - anchorX, point.y - anchorY) / startDistance)
+        let fontSize = min(112, max(8, start.fontSize * scale))
+        let scaledWidth = min(bounds.width, max(minimumWidth, start.textWidth * scale))
         let previewHeight = textLayout(for: annotations[index].text, at: .zero,
                                        lineWidth: annotations[index].lineWidth,
                                        textWidth: scaledWidth, fontSize: fontSize).rect.height
@@ -1902,14 +1695,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        if let watermarkField, obj.object as? NSTextField === watermarkField,
-           var config = watermark {
-            config.text = watermarkField.stringValue
-            watermark = config
-            updateWatermarkFieldFrame()
-            needsDisplay = true
-            return
-        }
         guard let field = activeField else { return }
         field.frame = editingFrame(for: field.stringValue)
         let scale = max(displayScale, 0.01)
@@ -1921,11 +1706,7 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        if obj.object as? NSTextField === watermarkField {
-            commitWatermarkText()
-        } else {
-            commitActiveField()
-        }
+        commitActiveField()
     }
 
     /// NSTextField normally treats Return as its action key. Let the field
@@ -1962,7 +1743,6 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     func finishTextEditing() {
         commitActiveField()
-        commitWatermarkText()
     }
 
     // MARK: 导出（把标注烘焙进底图，供图片编辑器保存/复制）

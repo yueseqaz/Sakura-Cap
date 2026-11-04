@@ -94,8 +94,6 @@ struct WorkbenchView: View {
                     .help(L("把当前帧存为 PNG 并打开标注"))
                 Menu {
                     Button(L("全屏水印")) { model.chooseWatermark(.tiled) }
-                    Button(L("单个水印")) { model.chooseWatermark(.single) }
-                    Button(L("图片水印")) { model.chooseWatermarkImage() }
                     if model.watermark != nil {
                         Divider()
                         Button(L("移除水印"), role: .destructive) { model.removeWatermark() }

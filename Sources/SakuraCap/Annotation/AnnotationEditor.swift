@@ -46,7 +46,18 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
     private let widthSlider = NSSlider()
     private let widthValue = NSTextField(labelWithString: "4")
     private let fontSizeLabel = NSTextField(labelWithString: L("字号"))
-    private let fontSizePopup = NSPopUpButton()
+    private let fontSizeSlider = NSSlider()
+    private let fontSizeValue = NSTextField(labelWithString: "24")
+    // 水印参数条：文字输入 + 旋转（360°）+ 大小（与标注字号同档位）
+    private let watermarkTextField = NSTextField()
+    private let rotationLabel = NSTextField(labelWithString: L("旋转"))
+    private let rotationSlider = NSSlider()
+    private let rotationValue = NSTextField(labelWithString: "0°")
+    private let sizeLabel = NSTextField(labelWithString: L("大小"))
+    private let sizeSlider = NSSlider()
+    private let sizeValue = NSTextField(labelWithString: "32")
+    private let removeWatermarkButton = NSButton(title: L("移除水印"), target: nil, action: nil)
+    private let optionsBar = NSVisualEffectView()
     private let zoomLabel = NSTextField(labelWithString: "100%")
     private let deleteButton = NSButton()
     private let discardImageButton = NSButton()
@@ -89,10 +100,6 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
             return
         }
         super.keyDown(with: event)
-    }
-
-    func openWatermarkPanel() {
-        watermarkTapped()
     }
 
     private let allTools = AnnotationTool.toolbarCases.filter { $0 != .magnifier }
@@ -138,42 +145,38 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         actions.askAIButton = askAIButton
         let container = NSView(frame: NSRect(origin: .zero, size: contentSize))
         let bar = buildToolbar()
+        let optionsRow = buildOptionsRow()
         let actions = buildQuickActions()
         canvas.translatesAutoresizingMaskIntoConstraints = false
         bar.translatesAutoresizingMaskIntoConstraints = false
+        optionsRow.translatesAutoresizingMaskIntoConstraints = false
         actions.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(canvas)
         container.addSubview(actions)
+        container.addSubview(optionsRow)
         container.addSubview(bar)
         NSLayoutConstraint.activate([
             bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             bar.heightAnchor.constraint(equalToConstant: 52),
+            optionsRow.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            optionsRow.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            optionsRow.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            optionsRow.heightAnchor.constraint(equalToConstant: 44),
             canvas.topAnchor.constraint(equalTo: container.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: actions.leadingAnchor),
-            canvas.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            canvas.bottomAnchor.constraint(equalTo: optionsRow.topAnchor),
             actions.topAnchor.constraint(equalTo: container.topAnchor),
             actions.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            actions.bottomAnchor.constraint(equalTo: bar.topAnchor),
+            actions.bottomAnchor.constraint(equalTo: optionsRow.topAnchor),
             actions.widthAnchor.constraint(equalToConstant: 56),
         ])
         contentView = container
-        // 保证宽度至少能放下工具栏（按“马赛克”控件显示时的最宽状态量），避免按钮重叠
-        mosaicLabel.isHidden = false
-        mosaicSegment.isHidden = false
-        mosaicStrengthLabel.isHidden = false
-        mosaicStrengthSlider.isHidden = false
-        mosaicStrengthValue.isHidden = false
-        // 马赛克模式不会同时显示“粗细”，量宽度时按最宽的马赛克状态算
-        widthLabel.isHidden = true
-        widthSlider.isHidden = true
-        widthValue.isHidden = true
-        fontSizeLabel.isHidden = true
-        fontSizePopup.isHidden = true
+        // 保证宽度至少能放下工具栏，避免按钮重叠
         bar.layoutSubtreeIfNeeded()
-        let neededWidth = bar.fittingSize.width
+        let neededWidth = max(bar.fittingSize.width, optionsRow.fittingSize.width)
         if neededWidth > frame.width {
             setContentSize(NSSize(width: min(neededWidth, visible.width * 0.96), height: frame.height))
         }
@@ -200,6 +203,105 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         toolSegment.selectedSegment = 0
         toolSegment.target = self
         toolSegment.action = #selector(toolChanged)
+
+        colorPicker.onSelect = { [weak self] color in self?.canvas.applyColor(color) }
+
+        configure(undoButton, symbol: "arrow.uturn.backward", action: #selector(undoTapped))
+        configure(redoButton, symbol: "arrow.uturn.forward", action: #selector(redoTapped))
+        configure(deleteButton, symbol: "trash", action: #selector(deleteTapped))
+
+        let copyButton = NSButton(title: L("拷贝"), target: self, action: #selector(copyTapped))
+        copyButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(copyButton)
+        let clearButton = NSButton(title: L("清空"), target: self, action: #selector(clearTapped))
+        clearButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(clearButton)
+
+        let zoomOutButton = NSButton(title: "−", target: self, action: #selector(zoomOutTapped))
+        zoomOutButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(zoomOutButton)
+        let zoomInButton = NSButton(title: "+", target: self, action: #selector(zoomInTapped))
+        zoomInButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(zoomInButton)
+        let fitButton = NSButton(title: L("适应"), target: self, action: #selector(fitTapped))
+        fitButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(fitButton)
+        let pinButton = NSButton(title: L("定住"), target: self, action: #selector(pinTapped))
+        pinButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(pinButton)
+        configure(watermarkButton, symbol: "seal.fill", action: #selector(watermarkTapped))
+        watermarkButton.toolTip = L("水印")
+        watermarkButton.setAccessibilityLabel(L("水印"))
+        configure(eyedropperButton, symbol: "eyedropper", action: #selector(eyedropperTapped))
+        eyedropperButton.toolTip = L("吸管：点击图片取色并复制 HEX")
+        configure(measureButton, symbol: "ruler", action: #selector(measureTapped))
+        measureButton.toolTip = L("测量：点击两个点量距离（像素）")
+        configure(magnifierButton, symbol: "plus.magnifyingglass", action: #selector(magnifierTapped))
+        magnifierButton.toolTip = L("放大镜：拖出圆形区域，将其中的图片放大 2 倍")
+        zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        zoomLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let saveButton = NSButton(title: L("保存"), target: self, action: #selector(saveTapped))
+        saveButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(saveButton)
+        saveButton.keyEquivalent = "\r"
+        switch source {
+        case .newCapture:
+            discardImageButton.title = L("删除截图")
+            discardImageButton.toolTip = L("丢弃当前截图，不保存")
+        case .existingFile:
+            discardImageButton.title = L("放弃编辑")
+            discardImageButton.toolTip = L("关闭标注窗口，不保存本次修改；原文件不会被删除")
+        }
+        discardImageButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(discardImageButton)
+        discardImageButton.target = self
+        discardImageButton.action = #selector(discardImageTapped)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // 分组：绘图工具 | 辅助工具 | 颜色与历史 …… 视图 | 输出
+        func divider() -> NSView {
+            let box = NSBox()
+            box.boxType = .separator
+            box.translatesAutoresizingMaskIntoConstraints = false
+            box.widthAnchor.constraint(equalToConstant: 1).isActive = true
+            box.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            return box
+        }
+        let stack = NSStackView(views: [toolSegment, watermarkButton,
+                                        divider(), eyedropperButton, measureButton, magnifierButton,
+                                        divider(), colorPicker, undoButton, redoButton,
+                                        deleteButton, clearButton, spacer,
+                                        zoomOutButton, zoomLabel, zoomInButton, fitButton, pinButton,
+                                        divider(), copyButton, saveButton,
+                                        discardImageButton])
+        stack.setCustomSpacing(10, after: toolSegment)
+        stack.setCustomSpacing(10, after: watermarkButton)
+        stack.setCustomSpacing(10, after: magnifierButton)
+        stack.setCustomSpacing(10, after: colorPicker)
+        stack.setCustomSpacing(10, after: zoomLabel)
+        stack.setCustomSpacing(10, after: zoomInButton)
+        stack.setCustomSpacing(10, after: fitButton)
+        stack.setCustomSpacing(10, after: pinButton)
+        stack.orientation = .horizontal
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+        ])
+        return bar
+    }
+
+    /// 工具栏上方的参数条：随选中功能切换显示对应选项（参考原地标注的滑条机制）
+    private func buildOptionsRow() -> NSView {
+        let row = NSVisualEffectView()
+        row.material = .windowBackground
+        row.blendingMode = .withinWindow
+        SettingsAppearance.applySurface(to: row, fill: SettingsAppearance.sidebar,
+                                        border: SettingsAppearance.separator)
 
         shapeFillSegment.segmentCount = 2
         shapeFillSegment.trackingMode = .selectOne
@@ -228,12 +330,6 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         mosaicStrengthSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
         mosaicStrengthValue.widthAnchor.constraint(equalToConstant: 22).isActive = true
 
-        colorPicker.onSelect = { [weak self] color in self?.canvas.applyColor(color) }
-
-        configure(undoButton, symbol: "arrow.uturn.backward", action: #selector(undoTapped))
-        configure(redoButton, symbol: "arrow.uturn.forward", action: #selector(redoTapped))
-        configure(deleteButton, symbol: "trash", action: #selector(deleteTapped))
-
         widthSlider.minValue = 1
         widthSlider.maxValue = 20
         widthSlider.doubleValue = 4
@@ -241,74 +337,58 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         widthSlider.action = #selector(widthChanged)
         widthSlider.widthAnchor.constraint(equalToConstant: 110).isActive = true
         widthValue.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        configureFontSizePopup()
+        fontSizeSlider.minValue = 12
+        fontSizeSlider.maxValue = 112
+        fontSizeSlider.doubleValue = 24
+        fontSizeSlider.target = self
+        fontSizeSlider.action = #selector(fontSizeChanged(_:))
+        fontSizeSlider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        fontSizeValue.widthAnchor.constraint(equalToConstant: 34).isActive = true
 
-        let copyButton = NSButton(title: L("拷贝"), target: self, action: #selector(copyTapped))
-        copyButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(copyButton)
-        let clearButton = NSButton(title: L("清空"), target: self, action: #selector(clearTapped))
-        clearButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(clearButton)
+        watermarkTextField.placeholderString = L("输入水印文字")
+        watermarkTextField.target = self
+        watermarkTextField.action = #selector(watermarkTextChanged)
+        watermarkTextField.delegate = self
+        watermarkTextField.widthAnchor.constraint(equalToConstant: 150).isActive = true
 
-        let zoomOutButton = NSButton(title: "−", target: self, action: #selector(zoomOutTapped))
-        zoomOutButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(zoomOutButton)
-        let zoomInButton = NSButton(title: "+", target: self, action: #selector(zoomInTapped))
-        zoomInButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(zoomInButton)
-        let fitButton = NSButton(title: L("适应"), target: self, action: #selector(fitTapped))
-        fitButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(fitButton)
-        let pinButton = NSButton(title: L("定住"), target: self, action: #selector(pinTapped))
-        pinButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(pinButton)
-        configure(eyedropperButton, symbol: "eyedropper", action: #selector(eyedropperTapped))
-        eyedropperButton.toolTip = L("吸管：点击图片取色并复制 HEX")
-        configure(measureButton, symbol: "ruler", action: #selector(measureTapped))
-        measureButton.toolTip = L("测量：点击两个点量距离（像素）")
-        configure(magnifierButton, symbol: "plus.magnifyingglass", action: #selector(magnifierTapped))
-        magnifierButton.toolTip = L("放大镜：拖出圆形区域，将其中的图片放大 2 倍")
-        zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        zoomLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let saveButton = NSButton(title: L("保存"), target: self, action: #selector(saveTapped))
-        saveButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(saveButton)
-        saveButton.keyEquivalent = "\r"
-        switch source {
-        case .newCapture:
-            discardImageButton.title = L("删除截图")
-            discardImageButton.toolTip = L("丢弃当前截图，不保存")
-        case .existingFile:
-            discardImageButton.title = L("放弃编辑")
-            discardImageButton.toolTip = L("关闭标注窗口，不保存本次修改；原文件不会被删除")
-        }
-        discardImageButton.bezelStyle = .rounded
-        SettingsAppearance.styleToolbarButton(discardImageButton)
-        discardImageButton.target = self
-        discardImageButton.action = #selector(discardImageTapped)
+        rotationSlider.minValue = -180
+        rotationSlider.maxValue = 180
+        rotationSlider.doubleValue = 0
+        rotationSlider.target = self
+        rotationSlider.action = #selector(watermarkRotationChanged(_:))
+        rotationSlider.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        rotationValue.widthAnchor.constraint(equalToConstant: 44).isActive = true
 
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let stack = NSStackView(views: [toolSegment, shapeFillSegment, mosaicLabel, mosaicSegment,
-                                        mosaicStrengthLabel, mosaicStrengthSlider, mosaicStrengthValue,
-                                        colorPicker,
-                                        fontSizeLabel, fontSizePopup,
-                                        widthLabel, widthSlider, widthValue, undoButton, redoButton,
-                                        deleteButton, clearButton, spacer,
-                                        zoomOutButton, zoomLabel, zoomInButton, fitButton, pinButton,
-                                        eyedropperButton, measureButton, magnifierButton,
-                                        copyButton, saveButton,
-                                        discardImageButton])
+        sizeSlider.minValue = 12
+        sizeSlider.maxValue = 112
+        sizeSlider.doubleValue = 32
+        sizeSlider.target = self
+        sizeSlider.action = #selector(watermarkSizeChanged(_:))
+        sizeSlider.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        sizeValue.widthAnchor.constraint(equalToConstant: 34).isActive = true
+
+        removeWatermarkButton.bezelStyle = .rounded
+        SettingsAppearance.styleToolbarButton(removeWatermarkButton)
+        removeWatermarkButton.target = self
+        removeWatermarkButton.action = #selector(removeWatermarkTapped)
+
+        let stack = NSStackView(views: [watermarkTextField, rotationLabel, rotationSlider, rotationValue,
+                                        sizeLabel, sizeSlider, sizeValue, removeWatermarkButton,
+                                        shapeFillSegment,
+                                        mosaicLabel, mosaicSegment, mosaicStrengthLabel,
+                                        mosaicStrengthSlider, mosaicStrengthValue,
+                                        fontSizeLabel, fontSizeSlider, fontSizeValue,
+                                        widthLabel, widthSlider, widthValue])
         stack.orientation = .horizontal
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(stack)
+        row.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            stack.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
         ])
-        return bar
+        return row
     }
 
     private func buildQuickActions() -> NSView {
@@ -324,7 +404,6 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
             (translateButton, "character.bubble", L("翻译"), #selector(translateTapped)),
             (askAIButton, "sparkles", L("问 AI"), #selector(askAITapped)),
             (uploadButton, "icloud.and.arrow.up", L("上传图床"), #selector(uploadTapped)),
-            (watermarkButton, "seal.fill", L("水印"), #selector(watermarkTapped)),
         ] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 17, weight: .regular))
@@ -349,7 +428,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         translateButton.toolTip = L("点击选择识别当前区域或重新框选")
         askAIButton.toolTip = L("把这张图片发给 AI（或先 OCR）")
         uploadButton.toolTip = L("上传整图（含标注）到图床，链接按设置格式复制到剪贴板")
-        let stack = NSStackView(views: [ocrButton, barcodeButton, translateButton, askAIButton, uploadButton, watermarkButton])
+        let stack = NSStackView(views: [ocrButton, barcodeButton, translateButton, askAIButton, uploadButton])
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 8
@@ -370,19 +449,6 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         button.target = self
         button.action = action
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
-    }
-
-    private func configureFontSizePopup() {
-        fontSizePopup.removeAllItems()
-        for size in AnnotationCanvas.textFontSizes {
-            fontSizePopup.addItem(withTitle: "\(Int(size))")
-            fontSizePopup.lastItem?.representedObject = size
-            fontSizePopup.lastItem?.tag = Int(size)
-        }
-        fontSizePopup.target = self
-        fontSizePopup.action = #selector(fontSizeChanged)
-        fontSizePopup.toolTip = L("字号")
-        fontSizePopup.widthAnchor.constraint(equalToConstant: 58).isActive = true
     }
 
     private func updateShapeFillControl(for tool: AnnotationTool) {
@@ -414,10 +480,15 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         SettingsAppearance.setToolActive(watermarkButton, false, inactiveColor: .labelColor)
         SettingsAppearance.setToolActive(eyedropperButton, canvas.isPickingColor, inactiveColor: .labelColor)
         SettingsAppearance.setToolActive(measureButton, canvas.isMeasuring, inactiveColor: .labelColor)
-        let showMosaic = canvas.tool == .mosaic
-        let showText = canvas.tool == .text || canvas.selectedAnnotation?.tool == .text
+        let showWatermark = canvas.watermarkEditing
+        SettingsAppearance.setToolActive(watermarkButton, showWatermark, inactiveColor: .labelColor)
+        let showMosaic = !showWatermark && canvas.tool == .mosaic
+        let showText = !showWatermark && (canvas.tool == .text || canvas.selectedAnnotation?.tool == .text)
         let propertyTool = canvas.selectedAnnotation?.tool ?? canvas.tool
-        let showShape = propertyTool == .rectangle || propertyTool == .ellipse
+        let showShape = !showWatermark && (propertyTool == .rectangle || propertyTool == .ellipse)
+        let showWidth = !showWatermark && !showMosaic && !showText
+            && (propertyTool == .pen || propertyTool == .arrow
+                || propertyTool == .rectangle || propertyTool == .ellipse)
         shapeFillSegment.isHidden = !showShape
         if showShape {
             updateShapeFillControl(for: propertyTool)
@@ -428,23 +499,35 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         mosaicStrengthLabel.isHidden = !showMosaic
         mosaicStrengthSlider.isHidden = !showMosaic
         mosaicStrengthValue.isHidden = !showMosaic
-        // 马赛克不需要线宽，用同一条位置换成“程度”滑块
-        widthLabel.isHidden = showMosaic
-        widthSlider.isHidden = showMosaic || showText
-        widthValue.isHidden = showMosaic || showText
-        widthLabel.isHidden = showMosaic || showText
-        if let watermark = canvas.watermark {
-            let weight = max(-1, min(1, watermark.fontWeight))
-            widthSlider.doubleValue = Double(1 + (weight + 0.5) / 1.5 * 19)
-            widthValue.stringValue = "\(Int(widthSlider.doubleValue.rounded()))"
-        }
+        // 马赛克不需要线宽；粗细只对画笔/箭头/矩形/椭圆这些描边功能出现
+        widthLabel.isHidden = !showWidth
+        widthSlider.isHidden = !showWidth
+        widthValue.isHidden = !showWidth
         fontSizeLabel.isHidden = !showText
-        fontSizePopup.isHidden = !showText
-        let fontSize = canvas.currentTextFontSize
-        fontSizePopup.selectItem(withTag: Int(fontSize.rounded()))
-        if fontSizePopup.selectedItem == nil {
-            fontSizePopup.selectItem(withTitle: "\(Int(fontSize.rounded()))")
+        fontSizeSlider.isHidden = !showText
+        fontSizeValue.isHidden = !showText
+        watermarkTextField.isHidden = !showWatermark
+        rotationLabel.isHidden = !showWatermark
+        rotationSlider.isHidden = !showWatermark
+        rotationValue.isHidden = !showWatermark
+        sizeLabel.isHidden = !showWatermark
+        sizeSlider.isHidden = !showWatermark
+        sizeValue.isHidden = !showWatermark
+        removeWatermarkButton.isHidden = !showWatermark
+        if showWatermark, let watermark = canvas.watermark {
+            // 正在输入时不回写字符串，避免光标被打断
+            if watermarkTextField.currentEditor() == nil {
+                watermarkTextField.stringValue = watermark.text
+            }
+            rotationSlider.doubleValue = watermark.rotation
+            rotationValue.stringValue = "\(Int(watermark.rotation.rounded()))°"
+            sizeSlider.doubleValue = watermark.fontSize
+            sizeValue.stringValue = "\(Int(watermark.fontSize.rounded()))"
         }
+        optionsBar.isHidden = !(showWatermark || showShape || showMosaic || showWidth || showText)
+        let fontSize = canvas.currentTextFontSize
+        fontSizeSlider.doubleValue = fontSize
+        fontSizeValue.stringValue = "\(Int(fontSize.rounded()))"
         let strength = canvas.currentMosaicStrength
         mosaicStrengthSlider.doubleValue = Double(strength)
         mosaicStrengthValue.stringValue = "\(Int(strength.rounded()))"
@@ -458,6 +541,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
 
     @objc private func toolChanged() {
         guard let tool = allTools[safe: toolSegment.selectedSegment] else { return }
+        if canvas.watermarkEditing { canvas.endWatermarkEditing() }
         canvas.tool = tool
         refresh()
     }
@@ -483,10 +567,12 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
         widthValue.stringValue = "\(Int(value))"
         canvas.applyLineWidth(value)
     }
-    @objc private func fontSizeChanged() {
-        guard let value = fontSizePopup.selectedItem?.representedObject as? CGFloat else { return }
-        canvas.applyTextFontSize(value)
-        refresh()
+    @objc private func fontSizeChanged(_ sender: NSSlider) {
+        let target = CGFloat(sender.doubleValue)
+        // 吸附到与工具栏字号一致的档位
+        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
+        fontSizeValue.stringValue = "\(Int(snapped.rounded()))"
+        canvas.applyTextFontSize(snapped)
     }
     @objc private func deleteTapped() { canvas.deleteSelected(); refresh() }
     @objc private func clearTapped() { canvas.clearAll(); refresh() }
@@ -500,61 +586,49 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate {
     @objc private func eyedropperTapped() { actions.eyedropperTapped(); refresh() }
     @objc private func measureTapped() { actions.measureTapped(); refresh() }
     @objc private func watermarkTapped() {
-        canvas.finishTextEditing()
-        let menu = NSMenu()
-        for (title, tag) in [(L("全屏水印"), 0), (L("单个水印"), 1), (L("图片水印"), 2)] {
-            let item = NSMenuItem(title: title, action: #selector(watermarkMenuItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = tag
-            menu.addItem(item)
-        }
-        if let event = NSApp.currentEvent, event.window === watermarkButton.window {
-            NSMenu.popUpContextMenu(menu, with: event, for: watermarkButton)
+        if canvas.watermarkEditing {
+            canvas.endWatermarkEditing()
         } else {
-            watermarkMenuItem(menu.items[1])
-        }
-    }
-
-    @objc private func watermarkMenuItem(_ sender: NSMenuItem) {
-        var config = canvas.watermark ?? WatermarkConfiguration()
-        config.colorHex = canvas.color.hexString
-        switch sender.tag {
-        case 0:
-            config.mode = .tiled
-            config.text = config.text.isEmpty ? "Sakura-Cap" : config.text
-        case 1:
-            config.mode = .single
-            config.text = config.text.isEmpty ? "Sakura-Cap" : config.text
-        case 2:
-            config.mode = .single
-            config.text = ""
-            config.imagePath = nil
-        default:
-            return
-        }
-        canvas.applyWatermark(config)
-        canvas.beginWatermarkEditing()
-        if sender.tag == 2 {
-            watermarkImageTapped()
-        } else {
-            // The copy is edited directly on the image; there is no second
-            // text field in the bottom toolbar anymore.
-            canvas.beginWatermarkTextEditing()
+            if canvas.watermark == nil {
+                var config = WatermarkConfiguration()
+                config.colorHex = canvas.color.hexString
+                config.mode = .tiled
+                if config.text.isEmpty { config.text = "Sakura-Cap" }
+                canvas.applyWatermark(config)
+            }
+            canvas.beginWatermarkEditing()
         }
         refresh()
     }
 
-    @objc private func watermarkImageTapped() {
-        guard var watermark = canvas.watermark else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.message = L("选择图片水印")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        watermark.imagePath = url.path
-        canvas.previewWatermark(watermark)
+    @objc private func watermarkTextChanged() {
+        guard var config = canvas.watermark else { return }
+        config.text = watermarkTextField.stringValue
+        canvas.previewWatermark(config)
+    }
+
+    @objc private func watermarkRotationChanged(_ sender: NSSlider) {
+        guard var config = canvas.watermark else { return }
+        config.rotation = CGFloat(sender.doubleValue)
+        rotationValue.stringValue = "\(Int(sender.doubleValue.rounded()))°"
+        canvas.previewWatermark(config)
+    }
+
+    @objc private func watermarkSizeChanged(_ sender: NSSlider) {
+        guard var config = canvas.watermark else { return }
+        let target = CGFloat(sender.doubleValue)
+        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
+        config.fontSize = snapped
+        sizeValue.stringValue = "\(Int(snapped.rounded()))"
+        canvas.previewWatermark(config)
+    }
+
+    @objc private func removeWatermarkTapped() {
+        canvas.applyWatermark(nil)
+        canvas.endWatermarkEditing()
         refresh()
     }
+
     @objc private func askAITapped() { actions.askAITapped() }
     @objc private func ocrTapped() {
         guard !showRecognitionMenu(for: .ocr, from: ocrButton) else { return }
