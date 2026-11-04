@@ -977,3 +977,15 @@
 "新字幕" = "New Caption";
 "已生成字幕；删除全部字幕后可重新转写" = "Captions already generated; delete them all to re-transcribe";
 "用系统语音识别为当前剪辑生成字幕（跟随系统语言）" = "Generate captions with on-system speech recognition (system language)";
+
+/* 对账脚本补漏（此前代码里有 L() 引用但字典缺失，英文界面会漏出中文） */
+"字号" = "Font Size";
+"椭圆" = "Ellipse";
+"空心椭圆" = "Outline Ellipse";
+"实心椭圆" = "Filled Ellipse";
+"空心矩形" = "Outline Rectangle";
+"实心矩形" = "Filled Rectangle";
+"更换图片" = "Change Image";
+"选择图片水印" = "Choose Image Watermark";
+"添加或切换水印" = "Add or Switch Watermark";
+"图片水印" = "Image Watermark";

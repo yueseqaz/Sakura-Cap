@@ -28,6 +28,9 @@ BUILD_DIR="${BUILD_DIR:-build}"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
 
+echo "==> 本地化对账（en/ja 键集合、代码引用、格式占位符）"
+python3 Scripts/verify_localization.py
+
 echo "==> swift build -c release"
 swift build -c release
 
