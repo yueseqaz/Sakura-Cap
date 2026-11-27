@@ -1,7 +1,7 @@
 import AppKit
 
 /// 「定住」：把图片干干净净地贴在屏幕上（无边框、无标题栏），四周只有一圈红色虚线框。
-/// 右上角有关闭 / 放大 / 缩小按钮；鼠标滚轮可等比例缩放；拖动可移动；双击关闭。
+/// 右上角有关闭 / 放大 / 缩小按钮；鼠标滚轮或 +/- 可等比例缩放；拖动可移动；双击或 Esc/⌘W 关闭。
 @MainActor
 final class PinnedImageController {
     static let shared = PinnedImageController()
@@ -12,7 +12,10 @@ final class PinnedImageController {
             self?.windows.removeAll { $0 === closed }
         }
         windows.append(window)
-        window.orderFrontRegardless()
+        Motion.fadeInWindow(window,
+                            finalOrigin: window.frame.origin,
+                            slideY: Motion.reduceMotion ? 0 : -6,
+                            duration: Motion.fast)
     }
 }
 
@@ -23,14 +26,15 @@ final class PinnedImageWindow: NSWindow {
     private var zoom: CGFloat = 1
     private let minZoom: CGFloat
     private let maxZoom: CGFloat
+    private var isClosing = false
 
     init(image: CGImage, offsetIndex: Int, onClose: @escaping (PinnedImageWindow) -> Void) {
         self.onClose = onClose
         let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let scale = min(1, min(visible.width * 0.8 / CGFloat(image.width), visible.height * 0.8 / CGFloat(image.height)))
         baseSize = NSSize(width: max(40, CGFloat(image.width) * scale), height: max(40, CGFloat(image.height) * scale))
-        minZoom = max(0.01, 6 / max(baseSize.width, baseSize.height)) // 可以小到一个点
-        maxZoom = max(1, min(visible.width / baseSize.width, visible.height / baseSize.height)) // 可以大到全屏
+        minZoom = max(0.01, 6 / max(baseSize.width, baseSize.height))
+        maxZoom = max(1, min(visible.width / baseSize.width, visible.height / baseSize.height))
 
         super.init(contentRect: NSRect(origin: .zero, size: baseSize),
                    styleMask: [.borderless], backing: .buffered, defer: false)
@@ -46,17 +50,18 @@ final class PinnedImageWindow: NSWindow {
         pinnedView.frame = NSRect(origin: .zero, size: baseSize)
         pinnedView.autoresizingMask = [.width, .height]
         pinnedView.image = image
+        pinnedView.onDoubleClick = { [weak self] in self?.dismissAnimated() }
         contentView = pinnedView
 
         let controls = NSStackView(views: [
-            makeControl("minus.magnifyingglass", #selector(zoomOutTapped)),
-            makeControl("plus.magnifyingglass", #selector(zoomInTapped)),
-            makeControl("xmark", #selector(closeTapped)),
+            makeControl("minus.magnifyingglass", L("缩小"), #selector(zoomOutTapped)),
+            makeControl("plus.magnifyingglass", L("放大"), #selector(zoomInTapped)),
+            makeControl("xmark", L("关闭窗口"), #selector(closeTapped)),
         ])
         controls.orientation = .horizontal
         controls.spacing = 6
         controls.translatesAutoresizingMaskIntoConstraints = false
-        controls.isHidden = true
+        controls.alphaValue = 0
         pinnedView.controls = controls
         pinnedView.addSubview(controls)
         NSLayoutConstraint.activate([
@@ -65,19 +70,26 @@ final class PinnedImageWindow: NSWindow {
         ])
 
         let stagger = CGFloat(offsetIndex % 5) * 24
-        setFrameOrigin(NSPoint(x: visible.midX - baseSize.width / 2 + stagger,
-                               y: visible.midY - baseSize.height / 2 + stagger))
+        let rawX = visible.midX - baseSize.width / 2 + stagger
+        let rawY = visible.midY - baseSize.height / 2 + stagger
+        let clampedX = min(max(visible.minX + 8, rawX), visible.maxX - baseSize.width - 8)
+        let clampedY = min(max(visible.minY + 8, rawY), visible.maxY - baseSize.height - 8)
+        setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
     }
 
-    private func makeControl(_ symbol: String, _ action: Selector) -> NSButton {
-        let button = NSButton()
-        button.isBordered = false
+    private func makeControl(_ symbol: String, _ label: String, _ action: Selector) -> HoverIconButton {
+        let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+        button.cornerRadius = 12
+        button.showsActiveBorder = false
+        button.hoverFillColor = NSColor.black.withAlphaComponent(0.72)
+        button.pressFillColor = NSColor.black.withAlphaComponent(0.88)
+        button.inactiveTintColor = .white
         button.wantsLayer = true
         button.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        button.layer?.cornerRadius = 12
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         button.image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
-        button.contentTintColor = .white
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
         button.imagePosition = .imageOnly
         button.target = self
         button.action = action
@@ -86,19 +98,49 @@ final class PinnedImageWindow: NSWindow {
         return button
     }
 
-    /// 等比例缩放，保持「左上角」不动
-    func zoomBy(_ factor: CGFloat) {
-        let newZoom = min(maxZoom, max(minZoom, zoom * factor))
-        guard abs(newZoom - zoom) > 0.0001 else { return }
-        zoom = newZoom
-        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
-        let size = NSSize(width: baseSize.width * zoom, height: baseSize.height * zoom)
-        setFrame(NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height), display: true)
+    /// 等比例缩放，保持「左上角」不动并钳制在屏幕可见区域内
+    func zoomBy(_ factor: CGFloat, animated: Bool = false) {
+        let targetZoom = min(maxZoom, max(minZoom, zoom * factor))
+        applyZoom(targetZoom, animated: animated)
     }
 
-    @objc private func zoomInTapped() { zoomBy(1.12) }
-    @objc private func zoomOutTapped() { zoomBy(0.89) }
-    @objc private func closeTapped() { close() }
+    private func applyZoom(_ newZoom: CGFloat, animated: Bool) {
+        guard abs(newZoom - zoom) > 0.0001 else { return }
+        zoom = newZoom
+        let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        let size = NSSize(width: baseSize.width * zoom, height: baseSize.height * zoom)
+        let rawY = topLeft.y - size.height
+        let clampedX = min(max(visible.minX + 4, topLeft.x), max(visible.minX + 4, visible.maxX - size.width - 4))
+        let clampedY = min(max(visible.minY + 4, rawY), max(visible.minY + 4, visible.maxY - size.height - 4))
+        let targetFrame = NSRect(x: clampedX, y: clampedY, width: size.width, height: size.height)
+        Motion.setFrame(self, to: targetFrame, display: true, animate: animated, duration: Motion.fast)
+    }
+
+    @objc private func zoomInTapped() { zoomBy(1.12, animated: true) }
+    @objc private func zoomOutTapped() { zoomBy(0.89, animated: true) }
+    @objc private func closeTapped() { dismissAnimated() }
+
+    func dismissAnimated() {
+        guard !isClosing else { return }
+        isClosing = true
+        Motion.fadeOutWindow(self, duration: Motion.fast, close: true)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { dismissAnimated(); return }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let char = event.charactersIgnoringModifiers?.lowercased()
+        if mods.contains(.command), char == "w" { dismissAnimated(); return }
+        switch char {
+        case "+", "=": zoomBy(1.12, animated: true); return
+        case "-", "_": zoomBy(0.89, animated: true); return
+        case "0": applyZoom(1.0, animated: true); return
+        default: break
+        }
+        super.keyDown(with: event)
+    }
 
     override func close() {
         super.close()
@@ -112,6 +154,7 @@ final class PinnedImageWindow: NSWindow {
 final class PinnedImageView: NSView {
     var image: CGImage? { didSet { needsDisplay = true } }
     weak var controls: NSView?
+    var onDoubleClick: (() -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
 
     override func updateTrackingAreas() {
@@ -124,8 +167,29 @@ final class PinnedImageView: NSView {
         hoverTrackingArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) { controls?.isHidden = false }
-    override func mouseExited(with event: NSEvent) { controls?.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { setControlsAlpha(1) }
+    override func mouseExited(with event: NSEvent) { setControlsAlpha(0) }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func setControlsAlpha(_ alpha: CGFloat) {
+        guard let controls else { return }
+        if Motion.reduceMotion {
+            controls.alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.fast
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            controls.animator().alphaValue = alpha
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image else { return }

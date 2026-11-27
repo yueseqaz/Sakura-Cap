@@ -278,14 +278,34 @@ final class AudioTimelineView: NSView {
             drawGains(laneIndex: laneIndex, rect: rect)
         }
 
-        // 轨头文字
+        // 轨头文字（裁剪防越界）
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor,
         ]
-        (L("片段") as NSString).draw(at: NSPoint(x: 8, y: clipLaneRect().midY - 6), withAttributes: attrs)
+        let clipLabel = NSRect(x: 8, y: clipLaneRect().midY - 7, width: headerWidth - 14, height: 14)
+        (L("片段") as NSString).draw(in: clipLabel, withAttributes: attrs)
         for (laneIndex, track) in (model.media?.audioTracks ?? []).enumerated() where laneIndex < document.lanes.count {
-            (L("音量 · ") + track.title as NSString).draw(at: NSPoint(x: 8, y: gainLaneRect(laneIndex).midY - 5),
-                                                          withAttributes: attrs)
+            let row = gainLaneRect(laneIndex)
+            let labelRect = NSRect(x: 8, y: row.midY - 6, width: headerWidth - 14, height: 13)
+            (L("音量 · ") + track.title as NSString).draw(in: labelRect, withAttributes: attrs)
+        }
+
+        // 拖拽排序插入线
+        if case .moveClip(let movingID) = drag, let index = insertIndex {
+            var acc = 0.0
+            var seen = 0
+            for clip in document.clips where clip.id != movingID {
+                if seen == index { break }
+                acc += clip.duration
+                seen += 1
+            }
+            let ix = x(for: acc)
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: ix, y: clipLaneRect().minY))
+            line.line(to: NSPoint(x: ix, y: clipLaneRect().maxY))
+            SettingsAppearance.accent.setStroke()
+            line.lineWidth = 2
+            line.stroke()
         }
 
         // 拖拽创建预览
@@ -376,7 +396,7 @@ final class AudioTimelineView: NSView {
             line.lineWidth = 1
             line.stroke()
         }
-        if clip.muted {
+        if clip.muted && rect.width > 54 {
             let attrs2: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.secondaryLabelColor,
             ]
@@ -400,8 +420,40 @@ final class AudioTimelineView: NSView {
                     .foregroundColor: NSColor.white.withAlphaComponent(0.9),
                 ]
                 let label = gain.volume == 0 ? L("已静音") : "\(Int(gain.volume * 100))%"
-                (label as NSString).draw(at: NSPoint(x: block.midX - 16, y: block.midY - 5), withAttributes: attrs)
+                let size = (label as NSString).size(withAttributes: attrs)
+                if block.width > size.width + 8 {
+                    (label as NSString).draw(at: NSPoint(x: block.midX - size.width / 2, y: block.midY - size.height / 2),
+                                             withAttributes: attrs)
+                }
             }
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard let model else { return }
+        let clipRect = clipLaneRect()
+        for clip in model.document.clips {
+            let start = model.document.timelineStart(ofClip: clip.id)
+            let x0 = x(for: start)
+            let x1 = x(for: start + clip.duration)
+            if x1 - x0 > edgeHit * 2 {
+                addCursorRect(NSRect(x: x0 + edgeHit, y: clipRect.minY, width: x1 - x0 - edgeHit * 2, height: clipRect.height),
+                              cursor: .openHand)
+            }
+            addCursorRect(NSRect(x: x0 - edgeHit, y: clipRect.minY, width: edgeHit * 2, height: clipRect.height),
+                          cursor: .resizeLeftRight)
+            addCursorRect(NSRect(x: x1 - edgeHit, y: clipRect.minY, width: edgeHit * 2, height: clipRect.height),
+                          cursor: .resizeLeftRight)
+        }
+        for gain in model.document.audioGains where gain.laneIndex < model.document.lanes.count {
+            let row = gainLaneRect(gain.laneIndex)
+            let x0 = x(for: model.document.timelineTime(forSource: gain.sourceIn))
+            let x1 = x(for: model.document.timelineTime(forSource: gain.sourceOut))
+            addCursorRect(NSRect(x: x0 - edgeHit, y: row.minY, width: edgeHit * 2, height: row.height),
+                          cursor: .resizeLeftRight)
+            addCursorRect(NSRect(x: x1 - edgeHit, y: row.minY, width: edgeHit * 2, height: row.height),
+                          cursor: .resizeLeftRight)
         }
     }
 
@@ -443,6 +495,7 @@ final class AudioTimelineView: NSView {
                 if p.x > x0, p.x < x1 {
                     drag = .moveClip(clip.id)
                     insertIndex = nil
+                    model.beginScrub()
                     return
                 }
             }

@@ -42,7 +42,9 @@ enum WindowPresentation {
         let item = NSMenuItem(title: L("已打开的窗口"), action: nil, keyEquivalent: "")
         let menu = NSMenu()
         for window in openedWindows {
-            let entry = NSMenuItem(title: window.title, action: #selector(WindowMenuActions.reveal(_:)), keyEquivalent: "")
+            let baseTitle = window.title.isEmpty ? L("未命名窗口") : window.title
+            let displayTitle = window.isMiniaturized ? "\(baseTitle) (\(L("已最小化")))" : baseTitle
+            let entry = NSMenuItem(title: displayTitle, action: #selector(WindowMenuActions.reveal(_:)), keyEquivalent: "")
             entry.target = menuActions
             entry.representedObject = window
             entry.state = window.isKeyWindow ? .on : .off
@@ -76,7 +78,7 @@ private final class WindowMenuActions: NSObject {
 @MainActor
 private final class WindowPinControl: NSTitlebarAccessoryViewController {
     private weak var owner: NSWindow?
-    private let button = NSButton()
+    private let button = HoverIconButton()
     private(set) var isPinned = false
     private var isFullScreen = false
 
@@ -87,9 +89,11 @@ private final class WindowPinControl: NSTitlebarAccessoryViewController {
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 36, height: 28))
         button.frame = NSRect(x: 4, y: 2, width: 28, height: 24)
         button.identifier = .init("windowPinToggle")
-        button.bezelStyle = .inline
+        button.cornerRadius = 6
+        button.showsActiveBorder = false
+        button.inactiveTintColor = .secondaryLabelColor
+        button.activeTintColor = SettingsAppearance.focus
         button.setButtonType(.toggle)
-        button.isBordered = false
         button.target = self
         button.action = #selector(togglePin)
         container.addSubview(button)
@@ -97,6 +101,7 @@ private final class WindowPinControl: NSTitlebarAccessoryViewController {
         refresh()
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(willEnterFullScreen), name: NSWindow.willEnterFullScreenNotification, object: window)
+        center.addObserver(self, selector: #selector(didEnterFullScreen), name: NSWindow.didEnterFullScreenNotification, object: window)
         center.addObserver(self, selector: #selector(didExitFullScreen), name: NSWindow.didExitFullScreenNotification, object: window)
     }
 
@@ -114,13 +119,15 @@ private final class WindowPinControl: NSTitlebarAccessoryViewController {
 
     @objc private func togglePin() { setPinned(!isPinned) }
     @objc private func willEnterFullScreen() { setFullScreen(true) }
+    @objc private func didEnterFullScreen() { setFullScreen(true) }
     @objc private func didExitFullScreen() { setFullScreen(false) }
 
     private func refresh() {
         owner?.level = isPinned && !isFullScreen ? .floating : .normal
         button.state = isPinned ? .on : .off
+        button.isActiveState = isPinned && !isFullScreen
         button.isEnabled = !isFullScreen
-        let title = isPinned ? L("取消置顶") : L("置顶")
+        let title = isFullScreen ? L("全屏模式下不可置顶") : (isPinned ? L("取消置顶") : L("置顶"))
         button.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: title)
         button.toolTip = title
         button.setAccessibilityLabel(title)

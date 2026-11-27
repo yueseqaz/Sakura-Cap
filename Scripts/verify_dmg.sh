@@ -52,6 +52,6 @@ PY
 hdiutil detach "$MOUNT" -quiet
 MOUNTED=0
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-    Sources/SakuraCap/Support/UpdatePackage.swift Scripts/verify_update_package.swift \
+    Sources/SakuraCapCore/UpdatePackage.swift Scripts/verify_update_package.swift \
     -o "$WORK/verify-update-package"
 "$WORK/verify-update-package" "$DMG" "$APP"

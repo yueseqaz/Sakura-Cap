@@ -9,6 +9,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "SakuraCap", targets: ["SakuraCap"]),
+        .library(name: "SakuraCapCore", targets: ["SakuraCapCore"]),
         .library(name: "SakuraWebP", type: .static, targets: ["CWebP"])
     ],
     targets: [
@@ -20,12 +21,17 @@ let package = Package(
             publicHeadersPath: "include",
             cSettings: [.headerSearchPath("."), .define("WEBP_USE_THREAD")]
         ),
+        .target(
+            name: "SakuraCapCore",
+            dependencies: ["CWebP"],
+            path: "Sources/SakuraCapCore"
+        ),
         .executableTarget(
             name: "SakuraCap",
-            dependencies: ["CWebP"],
+            dependencies: ["CWebP", "SakuraCapCore"],
             path: "Sources/SakuraCap"
         )
-        // 注：坐标换算单测见 Scripts/verify_coordinates.swift（`swift Scripts/verify_coordinates.swift`）。
+        // 注：纯逻辑单测见 Scripts/verify_coordinates.sh（直接 import SakuraCapCore）。
         // 纯 CLT 工具链不含 XCTest，无法使用 testTarget，故用零依赖断言脚本替代。
     ]
 )

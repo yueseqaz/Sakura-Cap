@@ -6,16 +6,26 @@ private final class SettingsHelpState: ObservableObject {
     @Published var showsShortcuts = false
 }
 
+private final class PanelUIState: ObservableObject {
+    @Published var isFetchingModels = false
+    @Published var manualModelEntry = false
+    @Published var confirmClearKey = false
+    @Published var confirmClearXunfeiTTS = false
+    @Published var isTestingTTS = false
+}
+
 /// 设置面板：左侧分区导航，右侧即时生效的设置。
 struct PanelView: View {
     @ObservedObject var viewModel: PanelViewModel
     @ObservedObject private var controller: RecordingController
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var camera = CameraPiP.shared
-    @ObservedObject private var help = SettingsHelpState()
+    @StateObject private var help = SettingsHelpState()
+    @StateObject private var ui = PanelUIState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Section: String, CaseIterable, Identifiable {
-        case record, assist, hotkeys, translate, imageHost, permissions, general, about
+        case record, assist, hotkeys, translate, tts, imageHost, permissions, general, about
 
         var id: String { rawValue }
         var label: String {
@@ -24,6 +34,7 @@ struct PanelView: View {
             case .assist: return L("辅助")
             case .hotkeys: return L("快捷键")
             case .translate: return L("翻译与 AI")
+            case .tts: return L("配音")
             case .imageHost: return L("图床")
             case .permissions: return L("权限")
             case .general: return L("通用")
@@ -36,6 +47,7 @@ struct PanelView: View {
             case .assist: return "cursorarrow.rays"
             case .hotkeys: return "keyboard"
             case .translate: return "character.bubble"
+            case .tts: return "waveform.and.mic"
             case .imageHost: return "cloud"
             case .permissions: return "lock.shield"
             case .general: return "gearshape"
@@ -63,10 +75,20 @@ struct PanelView: View {
                 .frame(width: SettingsAppearance.borderWidth)
             VStack(alignment: .leading, spacing: 20) {
                 header
-                ScrollView(.vertical, showsIndicators: true) {
-                    content
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 4)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        Color.clear.frame(height: 0).id("panelTop")
+                        content
+                            .id(selected)
+                            .transition(.opacity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 4)
+                    }
+                    .onChange(of: viewModel.settingsSection) { _ in
+                        withAnimation(Motion.quick(reduceMotion)) {
+                            proxy.scrollTo("panelTop", anchor: .top)
+                        }
+                    }
                 }
                 .frame(maxHeight: .infinity)
                 if let banner = controller.banner {
@@ -74,11 +96,21 @@ struct PanelView: View {
                         .font(SettingsAppearance.detailFont)
                         .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
                         .fixedSize(horizontal: false, vertical: true)
+                        .transition(Motion.opacityOrSlideTransition(edge: .bottom, reduceMotion: reduceMotion))
                 }
                 footer
             }
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(Motion.standard(reduceMotion), value: controller.banner != nil)
+            .animation(Motion.standard(reduceMotion), value: settings.recordMicrophone)
+            .animation(Motion.standard(reduceMotion), value: settings.quality)
+            .animation(Motion.standard(reduceMotion), value: settings.clickIndicatorEnabled)
+            .animation(Motion.standard(reduceMotion), value: settings.cameraPiPEnabled)
+            .animation(Motion.standard(reduceMotion), value: settings.translateProvider)
+            .animation(Motion.standard(reduceMotion), value: settings.ttsProvider)
+            .animation(Motion.standard(reduceMotion), value: settings.imageHostProvider)
+            .animation(Motion.standard(reduceMotion), value: settings.dndDuringRecording)
         }
         .background(SettingsAppearance.color(SettingsAppearance.canvas))
         .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
@@ -106,7 +138,9 @@ struct PanelView: View {
             VStack(spacing: 4) {
                 ForEach(Section.allCases) { section in
                     Button {
-                        viewModel.settingsSection = section.rawValue
+                        withAnimation(Motion.standard(reduceMotion)) {
+                            viewModel.settingsSection = section.rawValue
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: section.icon).frame(width: 18)
@@ -127,8 +161,10 @@ struct PanelView: View {
                       systemImage: controller.state == .recording ? "record.circle.fill" : "circle.dotted")
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(controller.state == .recording ? SettingsAppearance.error : SettingsAppearance.secondary))
+                    .hudPulse(active: controller.state == .recording)
                     .padding(10)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
@@ -146,6 +182,7 @@ struct PanelView: View {
                 Text(StatusItemController.mmss(controller.elapsed))
                     .font(SettingsAppearance.bodyFont.weight(.medium))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .foregroundStyle(SettingsAppearance.color(SettingsAppearance.error))
             }
         }
@@ -169,6 +206,7 @@ struct PanelView: View {
         case .assist: assistSection
         case .hotkeys: hotkeysSection
         case .translate: translateSection
+        case .tts: ttsSection
         case .imageHost: imageHostSection
         case .permissions: permissionsSection
         case .general: generalSection
@@ -187,8 +225,8 @@ struct PanelView: View {
     private func settingPair<A: View, B: View>(_ first: A, _ second: B) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 24) {
-                first.frame(maxWidth: .infinity)
-                second.frame(maxWidth: .infinity)
+                first.frame(maxWidth: .infinity, alignment: .leading)
+                second.frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 12) {
                 first
@@ -300,7 +338,7 @@ struct PanelView: View {
                             ForEach(camera.devices, id: \.uniqueID) { device in
                                 Text(device.localizedName).tag(device.uniqueID)
                             }
-                        }.labelsHidden()
+                        }.labelsHidden().frame(width: pickerWidth)
                             .onChange(of: settings.cameraPiPDeviceID) { _ in CameraPiP.shared.refreshConfiguration() }
                     }
                     sliderRow("大小", value: $settings.cameraPiPSize, range: 10...40, step: 2,
@@ -322,7 +360,7 @@ struct PanelView: View {
 
     private var hotkeysSection: some View {
         group("全局快捷键") {
-            ForEach(HotKeyAction.allCases) { action in
+            ForEach(hotkeyActions) { action in
                 HStack(spacing: 12) {
                     Text(action.label)
                         .frame(width: 148, alignment: .leading)
@@ -334,6 +372,17 @@ struct PanelView: View {
                 }
             }
             footnote("点击输入组合键，按 Delete 清除。")
+            if settings.screenshotAnnotationMode == .inline {
+                footnote("原地标注模式下截图会先框选；双击或 ⌘A 可选中整屏。")
+            }
+        }
+    }
+
+    /// 原地标注没有独立的「整屏截图」动作（整屏是选区手势），
+    /// 所以只在独立窗口模式下展示「全屏截图」快捷键。
+    private var hotkeyActions: [HotKeyAction] {
+        HotKeyAction.allCases.filter {
+            !(settings.screenshotAnnotationMode == .inline && $0 == .shotFull)
         }
     }
 
@@ -371,14 +420,23 @@ struct PanelView: View {
                     HStack(spacing: 8) {
                         SecureField("", text: settings.translateProvider == .deepSeek ? $settings.translateAPIKey : $settings.translateCustomAPIKey)
                             .accessibilityLabel(L("API Key"))
-                        Button("清除") {
-                            if settings.translateProvider == .deepSeek { settings.translateAPIKey = "" } else { settings.translateCustomAPIKey = "" }
-                        }
+                        Button("清除") { ui.confirmClearKey = true }
+                            .disabled(!activeProviderConfigured)
+                            .confirmationDialog(L("确定清除当前服务的 API Key 吗？"), isPresented: $ui.confirmClearKey, titleVisibility: .visible) {
+                                Button(L("清除"), role: .destructive) {
+                                    if settings.translateProvider == .deepSeek {
+                                        settings.translateAPIKey = ""
+                                    } else {
+                                        settings.translateCustomAPIKey = ""
+                                    }
+                                }
+                                Button(L("取消"), role: .cancel) {}
+                            }
                     }
                 }
                 fieldRow("模型") {
                     HStack(spacing: 8) {
-                        if settings.activeTranslateModels.isEmpty {
+                        if settings.activeTranslateModels.isEmpty || ui.manualModelEntry {
                             TextField("", text: settings.translateProvider == .deepSeek ? $settings.translateModel : $settings.translateCustomModel)
                                 .accessibilityLabel(L("模型"))
                         } else {
@@ -386,7 +444,26 @@ struct PanelView: View {
                                 ForEach(settings.activeTranslateModels, id: \.self) { m in Text(m).tag(m) }
                             }.labelsHidden()
                         }
-                        Button("获取模型") { fetchModels() }
+                        if !settings.activeTranslateModels.isEmpty {
+                            Button(ui.manualModelEntry ? L("列表选择") : L("手动输入")) {
+                                withAnimation(Motion.quick(reduceMotion)) {
+                                    ui.manualModelEntry.toggle()
+                                }
+                            }
+                        }
+                        Button {
+                            fetchModels()
+                        } label: {
+                            if ui.isFetchingModels {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text(L("获取中…"))
+                                }
+                            } else {
+                                Text(L("获取模型"))
+                            }
+                        }
+                        .disabled(ui.isFetchingModels || !activeProviderConfigured)
                     }
                 }
                 footnote("密钥保存在本机，仅发送给所选翻译服务。")
@@ -395,17 +472,17 @@ struct PanelView: View {
                 settingRow("原文语言") {
                     Picker("原文语言", selection: $settings.translateSourceLang) {
                         ForEach(TranslateLanguage.allCases) { l in Text(l.label).tag(l.rawValue) }
-                    }.labelsHidden()
+                    }.labelsHidden().frame(width: pickerWidth)
                 }
                 settingRow("译文语言") {
                     Picker("译文语言", selection: $settings.translateTargetLang) {
                         ForEach(TranslateLanguage.allCases.filter { $0 != .auto }) { l in Text(l.label).tag(l.rawValue) }
-                    }.labelsHidden()
+                    }.labelsHidden().frame(width: pickerWidth)
                 }
                 settingRow("翻译风格") {
                     Picker("翻译风格", selection: $settings.translateStyle) {
                         ForEach(TranslateStyle.allCases) { s in Text(s.label).tag(s.rawValue) }
-                    }.labelsHidden()
+                    }.labelsHidden().frame(width: pickerWidth)
                 }
             }
         }
@@ -426,16 +503,19 @@ struct PanelView: View {
     }
 
     private func fetchModels() {
+        guard !ui.isFetchingModels else { return }
+        ui.isFetchingModels = true
         let provider = settings.translateProvider
         let base = provider == .deepSeek ? provider.defaultBaseURL : settings.translateBaseURL
         let key = settings.activeTranslateAPIKey
         Task {
+            defer { ui.isFetchingModels = false }
             do {
                 let format = provider == .deepSeek ? .openAIChat
                     : (CustomAPIFormat(rawValue: settings.translateCustomFormat) ?? .openAIChat)
                 let models = try await TranslationService.fetchModels(baseURL: base, apiKey: key, format: format)
                 guard !models.isEmpty else {
-                    Toast.show(title: L("获取模型失败"), detail: L("返回为空"))
+                    Toast.showError(title: L("获取模型失败"), detail: L("返回为空"))
                     return
                 }
                 if provider == .deepSeek {
@@ -445,9 +525,144 @@ struct PanelView: View {
                     settings.translateCustomModels = models
                     if !models.contains(settings.translateCustomModel) { settings.translateCustomModel = models[0] }
                 }
-                Toast.show(title: L("已获取模型"), detail: "\(models.count)")
+                ui.manualModelEntry = false
+                Toast.showSuccess(title: L("已获取模型"), detail: "\(models.count)")
             } catch {
-                Toast.show(title: L("获取模型失败"), detail: error.localizedDescription)
+                Toast.showError(title: L("获取模型失败"), detail: error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - 字幕配音（TTS）
+
+    private var ttsSection: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            group("配音引擎") {
+                settingRow("默认引擎") {
+                    Picker("默认引擎", selection: $settings.ttsProvider) {
+                        ForEach(TTSProvider.allCases) { p in Text(p.label).tag(p) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                }
+                HStack(spacing: 6) {
+                    let ready = settings.ttsProvider == .system || settings.isXunfeiTTSConfigured
+                    Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed")
+                        .foregroundStyle(SettingsAppearance.color(ready ? SettingsAppearance.success : SettingsAppearance.warning))
+                    Text(ttsStatusText)
+                        .font(SettingsAppearance.detailFont)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if settings.ttsProvider == .xunfei {
+                    fieldRow("APPID") {
+                        TextField("", text: $settings.ttsXunfeiAppID)
+                            .accessibilityLabel(L("APPID"))
+                    }
+                    fieldRow("APIKey") {
+                        SecureField("", text: $settings.ttsXunfeiAPIKey)
+                            .accessibilityLabel(L("APIKey"))
+                    }
+                    fieldRow("APISecret") {
+                        SecureField("", text: $settings.ttsXunfeiAPISecret)
+                            .accessibilityLabel(L("APISecret"))
+                    }
+                    settingRow("默认音色") {
+                        Picker("默认音色", selection: xunfeiVoicePickerBinding) {
+                            ForEach(XunfeiVoices.presets) { v in
+                                Text(v.name).tag(v.id)
+                            }
+                            Text(L("自定义发音人（vcn）…")).tag(XunfeiVoices.customOptionID)
+                        }.labelsHidden().frame(width: pickerWidth)
+                    }
+                    if !XunfeiVoices.isPreset(settings.ttsXunfeiVoice) {
+                        fieldRow("发音人代码") {
+                            TextField("x4_yezi", text: $settings.ttsXunfeiVoice)
+                                .accessibilityLabel(L("发音人代码"))
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            testTTS()
+                        } label: {
+                            if ui.isTestingTTS {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text(L("测试中…"))
+                                }
+                            } else {
+                                Text(L("试听测试"))
+                            }
+                        }
+                        .disabled(ui.isTestingTTS || !settings.isXunfeiTTSConfigured)
+                        Button("清除认证") { ui.confirmClearXunfeiTTS = true }
+                            .disabled(!settings.isXunfeiTTSConfigured)
+                            .confirmationDialog(L("确定清除讯飞语音认证信息吗？"), isPresented: $ui.confirmClearXunfeiTTS, titleVisibility: .visible) {
+                                Button(L("清除"), role: .destructive) {
+                                    settings.ttsXunfeiAppID = ""
+                                    settings.ttsXunfeiAPIKey = ""
+                                    settings.ttsXunfeiAPISecret = ""
+                                }
+                                Button(L("取消"), role: .cancel) {}
+                            }
+                    }
+                    footnote("通过讯飞在线语音合成 WebSocket 接口生成 16kHz 音频；密钥仅保存在本机。")
+                } else {
+                    HStack(spacing: 8) {
+                        Button {
+                            testTTS()
+                        } label: {
+                            Text(L("试听测试"))
+                        }
+                    }
+                    footnote("使用 macOS 系统内置语音离线合成字幕配音，可在视频工作台内选择本机音色。")
+                }
+            }
+        }
+    }
+
+    private var ttsStatusText: String {
+        switch settings.ttsProvider {
+        case .system:
+            return L("当前使用：系统离线语音（AVSpeechSynthesizer）")
+        case .xunfei:
+            guard settings.isXunfeiTTSConfigured else { return L("已选择讯飞在线语音，请填写 APPID、APIKey 与 APISecret") }
+            return String(format: L("当前使用：讯飞在线（%@ · %@）"),
+                          settings.ttsXunfeiAppID.trimmingCharacters(in: .whitespacesAndNewlines),
+                          settings.ttsXunfeiVoice.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    private var xunfeiVoicePickerBinding: Binding<String> {
+        Binding(
+            get: {
+                let current = settings.ttsXunfeiVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+                return XunfeiVoices.isPreset(current) ? current : XunfeiVoices.customOptionID
+            },
+            set: { newValue in
+                if newValue == XunfeiVoices.customOptionID {
+                    if XunfeiVoices.isPreset(settings.ttsXunfeiVoice) {
+                        settings.ttsXunfeiVoice = ""
+                    }
+                } else {
+                    settings.ttsXunfeiVoice = newValue
+                }
+            }
+        )
+    }
+
+    private func testTTS() {
+        let sample = L("你好，这里是 Sakura-Cap 字幕配音测试。")
+        let voice = settings.ttsProvider == .xunfei
+            ? settings.ttsXunfeiVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+            : settings.ttsSystemVoice
+        ui.isTestingTTS = true
+        SubtitleTTS.preview(text: sample,
+                            provider: settings.ttsProvider,
+                            voiceID: voice,
+                            rateMultiplier: 1.0,
+                            xunfeiConfig: settings.xunfeiTTSConfig) { active, error in
+            if !active { ui.isTestingTTS = false }
+            if let error {
+                Toast.showError(title: L("试听测试失败"), detail: error.localizedDescription)
             }
         }
     }
@@ -592,6 +807,8 @@ struct PanelView: View {
                 Label(statusText, systemImage: isGranted ? "checkmark.circle" : "exclamationmark.circle")
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(statusColor))
+                    .symbolReplaceTransition(reduceMotion: reduceMotion)
+                    .animation(Motion.quick(reduceMotion), value: isGranted)
             }
             HStack(alignment: .center, spacing: 12) {
                 Text(detail)
@@ -637,21 +854,25 @@ struct PanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             group("文件命名") {
-                HStack(spacing: 8) {
-                    TextField("{date}-{time}-{rand}", text: $settings.fileNamePattern)
-                        .accessibilityLabel(L("文件名格式"))
-                    helpButton("文件名占位符", isPresented: $help.showsFileName) {
-                        Text(L("占位符：{date} 日期、{time} 时间、{datetime} 日期时间、{rand} 5 位随机数。"))
+                settingRow("文件名格式") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            TextField("{date}-{time}-{rand}", text: $settings.fileNamePattern)
+                                .accessibilityLabel(L("文件名格式"))
+                            helpButton("文件名占位符", isPresented: $help.showsFileName) {
+                                Text(L("占位符：{date} 日期、{time} 时间、{datetime} 日期时间、{rand} 5 位随机数。"))
+                            }
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(FileName.make(ext: "png"))
+                                .font(SettingsAppearance.detailFont)
+                                .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                                .lineLimit(1).truncationMode(.middle)
+                                .help(L("文件名示例"))
+                            Spacer(minLength: 0)
+                            Button("恢复默认") { settings.fileNamePattern = FileName.defaultPattern }
+                        }
                     }
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(FileName.make(ext: "png"))
-                        .font(SettingsAppearance.detailFont)
-                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
-                        .lineLimit(1).truncationMode(.middle)
-                        .help(L("文件名示例"))
-                    Spacer(minLength: 0)
-                    Button("恢复默认") { settings.fileNamePattern = FileName.defaultPattern }
                 }
             }
             group("启动与行为") {
@@ -659,12 +880,14 @@ struct PanelView: View {
                 Toggle("录制结束后打开工作台", isOn: $settings.autoTrimAfterRecording)
             }
             group("截图标注") {
-                Picker("截图标注方式", selection: $settings.screenshotAnnotationMode) {
-                    ForEach(ScreenshotAnnotationMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
+                settingRow("截图标注方式") {
+                    Picker("截图标注方式", selection: $settings.screenshotAnnotationMode) {
+                        ForEach(ScreenshotAnnotationMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }.labelsHidden().frame(width: pickerWidth)
                 }
-                Text("独立窗口保留现有流程；原地标注会冻结屏幕，可调整选框并直接标注、复制或保存。")
+                Text("独立窗口保留现有流程；原地标注会先冻结屏幕，框选范围后再在冻结画面上标注、复制或保存；双击或 ⌘A 可选中整屏。")
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
             }

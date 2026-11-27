@@ -14,8 +14,10 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
     private var scaleField: NSTextField?
     private var backgroundPopup: NSPopUpButton?
     private var editControls: [NSControl] = []
+    private var nonEmptyControls: [NSControl] = []
     private var selectionControls: [NSControl] = []
     private var exportControls: [NSControl] = []
+    private var busySpinner: NSProgressIndicator?
     private var task: Task<Void, Never>?
     private var operation = UUID()
     private var busy = false
@@ -60,6 +62,7 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         self.backgroundPopup = background
         let clear = button("清空", #selector(clearTapped))
         editControls = [add, horizontal, vertical, gapField, background, clear]
+        nonEmptyControls = [horizontal, vertical, clear]
         let top = stack([add, separator(), horizontal, vertical, gapLabel, gapField,
                          label("px", secondary: true), spacer(), background, clear], spacing: 8)
 
@@ -121,7 +124,12 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         let copy = button("复制图片", #selector(copyTapped))
         let save = button("导出 PNG…", #selector(saveTapped))
         exportControls = [copy, save]
-        let bottom = stack([summary, spacer(), minus, zoom, plus, fit, separator(), copy, save], spacing: 8)
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isHidden = true
+        busySpinner = spinner
+        let bottom = stack([spinner, summary, spacer(), minus, zoom, plus, fit, separator(), copy, save], spacing: 8)
 
         let topBar = bar(top)
         let bottomBar = bar(bottom)
@@ -132,7 +140,7 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width: 860, height: 548)
         refresh()
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
         window.makeFirstResponder(canvas)
     }
 
@@ -191,8 +199,16 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         let document = canvas.document
         let selected = document.images.first { $0.id == canvas.selectedID }
         editControls.forEach { $0.isEnabled = !busy }
+        nonEmptyControls.forEach { $0.isEnabled = !busy && !document.images.isEmpty }
         selectionControls.forEach { $0.isEnabled = !busy && selected != nil }
         exportControls.forEach { $0.isEnabled = !busy && document.canExport }
+        if busy {
+            busySpinner?.isHidden = false
+            busySpinner?.startAnimation(nil)
+        } else {
+            busySpinner?.stopAnimation(nil)
+            busySpinner?.isHidden = true
+        }
         canvas.isBusy = busy
         backgroundPopup?.selectItem(at: document.background.rawValue)
         if let selected {
@@ -285,7 +301,10 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
             self.refresh()
             if !failures.isEmpty || truncated {
                 let reason = failures.first.map { "\n\n" + $0 } ?? ""
-                self.showError(String(format: L("已添加 %d 张图片。无法读取 %d 张；画布最多容纳 32 张。"), loaded.count, failures.count) + reason)
+                let msg = truncated
+                    ? String(format: L("已添加 %d 张图片。无法读取 %d 张；画布最多容纳 32 张。"), loaded.count, failures.count)
+                    : String(format: L("已添加 %d 张图片，无法读取 %d 张。"), loaded.count, failures.count)
+                self.showError(msg + reason)
             }
         }
     }
@@ -320,7 +339,9 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
     }
 
     @objc private func scaleChanged() {
-        let scale = CGFloat(scaleField?.doubleValue ?? 100) / 100
+        let percent = min(800, max(1, scaleField?.doubleValue ?? 100))
+        scaleField?.doubleValue = percent
+        let scale = CGFloat(percent) / 100
         changeSelection("缩放图片") { $0.frame = StitchDocument.resizedFrame($0, scale: scale) }
     }
 
@@ -391,8 +412,10 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
                 if let data {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setData(data, forType: .png)
-                    self.summary?.stringValue = L("已复制拼接图片")
-                } else { self.summary?.stringValue = L("拼接图片已保存") }
+                    Toast.showSuccess(title: L("已复制拼接图片"))
+                } else {
+                    Toast.showSuccess(title: L("拼接图片已保存"), detail: url?.lastPathComponent)
+                }
             } catch {
                 guard !Task.isCancelled, let self, self.operation == token else { return }
                 self.busy = false
@@ -607,6 +630,35 @@ final class StitchCanvasView: NSView {
             }
         }
         guide.stroke()
+        if isDragTargeted {
+            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+            bounds.fill()
+            NSColor.controlAccentColor.setStroke()
+            let dropOutline = NSBezierPath(rect: bounds.insetBy(dx: 3, dy: 3))
+            dropOutline.lineWidth = 2
+            dropOutline.stroke()
+        }
+    }
+
+    private var isDragTargeted = false { didSet { needsDisplay = true } }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if spaceDown || panning {
+            addCursorRect(bounds, cursor: panning ? .closedHand : .openHand)
+            return
+        }
+        for image in document.images {
+            addCursorRect(viewRect(image.frame).intersection(bounds), cursor: .openHand)
+        }
+        if let selected = document.images.first(where: { $0.id == selectedID }) {
+            for point in corners(viewRect(selected.frame)) {
+                let cornerRect = NSRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12).intersection(bounds)
+                if !cornerRect.isNull && !cornerRect.isEmpty {
+                    addCursorRect(cornerRect, cursor: .crosshair)
+                }
+            }
+        }
     }
 
     private func drawText(_ text: String, y: CGFloat, font: NSFont, color: NSColor) {
@@ -732,7 +784,10 @@ final class StitchCanvasView: NSView {
 
     override func keyDown(with event: NSEvent) {
         guard !isBusy else { return }
-        if event.keyCode == 49 { spaceDown = true; return }
+        if event.keyCode == 49 {
+            if !spaceDown { spaceDown = true; window?.invalidateCursorRects(for: self) }
+            return
+        }
         if event.keyCode == 51 || event.keyCode == 117 { finishGesture(); onDelete?(); return }
         if event.keyCode == 53 {
             if let previous = gestureStart { document = previous; moved = false; finishGesture() }
@@ -756,13 +811,14 @@ final class StitchCanvasView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
-        if event.keyCode == 49 { spaceDown = false }
+        if event.keyCode == 49 { spaceDown = false; window?.invalidateCursorRects(for: self) }
         else { super.keyUp(with: event) }
     }
 
     override func resignFirstResponder() -> Bool {
         spaceDown = false
         finishGesture()
+        window?.invalidateCursorRects(for: self)
         return super.resignFirstResponder()
     }
 
@@ -777,10 +833,21 @@ final class StitchCanvasView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        !isBusy && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ? .copy : []
+        let accepts = !isBusy && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        isDragTargeted = accepts
+        return accepts ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDragTargeted = false
         guard !isBusy,
               let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }

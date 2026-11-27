@@ -1,37 +1,39 @@
 import AppKit
+import Combine
 
 /// 录音悬浮条：脉动红点 + 律动条 + 时间 + 暂停/停止。
-/// 胶囊造型、毛玻璃、可拖动、不进入截屏/录屏画面。
+/// 胶囊造型、毛玻璃、可拖动、不进入截屏/录屏画面，并通过 Combine 实时跟随状态。
 @MainActor
 final class AudioHUDController {
     static let shared = AudioHUDController()
 
     private var panel: NSPanel?
+    private var cancellables = Set<AnyCancellable>()
 
     func show(controller: AudioRecorderController) {
         hide()
         let content = AudioHUDView()
         content.onPause = { [weak controller] in controller?.togglePause() }
         content.onStop = { [weak controller] in controller?.stop() }
-        content.onStateChanged = { [weak controller] in
-            guard let controller else { return }
-            content.apply(state: controller.state, elapsed: controller.elapsed)
-        }
-        // 状态与计时刷新：轻量 KVO 轮询由控制器 @Published 驱动不可直接订阅 NSView，
-        // 用 0.5s 定时器与控制器自身节拍同步
-        content.apply(state: .recording, elapsed: 0)
-        content.scheduledRefresh { [weak controller] in
-            guard let controller else { return false }
-            guard controller.isBusy else { return false }
-            content.apply(state: controller.state, elapsed: controller.elapsed)
-            return controller.isBusy
-        }
+        content.apply(state: controller.state, elapsed: controller.elapsed)
 
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: 232, height: 48)
-        let panel = NSPanel(contentRect: NSRect(x: screen.midX - size.width / 2,
-                                                y: screen.maxY - size.height - 12,
-                                                width: size.width, height: size.height),
+        Publishers.CombineLatest(controller.$state, controller.$elapsed)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak content, weak self] state, elapsed in
+                content?.apply(state: state, elapsed: elapsed)
+                if state == .idle {
+                    self?.hide()
+                }
+            }
+            .store(in: &cancellables)
+
+        let screen = (NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: 212, height: 48)
+        let origin = NSPoint(x: screen.midX - size.width / 2,
+                             y: screen.maxY - size.height - 12)
+        let panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -42,16 +44,25 @@ final class AudioHUDController {
         panel.isMovableByWindowBackground = true
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
-        // 不出现在任何截屏 / 录屏里
         panel.sharingType = .none
         panel.contentView = content
-        panel.orderFrontRegardless()
+
         self.panel = panel
+        Toast.reservedTopInset = 72
+        Motion.fadeInWindow(panel,
+                            finalOrigin: origin,
+                            slideY: Motion.reduceMotion ? 0 : 8,
+                            duration: Motion.fast)
     }
 
     func hide() {
-        panel?.orderOut(nil)
-        panel = nil
+        cancellables.removeAll()
+        Toast.reservedTopInset = 0
+        guard let panel else { return }
+        self.panel = nil
+        Motion.fadeOutWindow(panel,
+                             slideY: Motion.reduceMotion ? 0 : 6,
+                             duration: Motion.fast)
     }
 }
 
@@ -63,9 +74,8 @@ final class AudioHUDView: NSView {
     private let dot = NSView()
     private let timeField = NSTextField(labelWithString: "00:00")
     private var bars: [NSView] = []
-    private let pauseButton = NSButton()
-    private let stopButton = NSButton()
-    private var refreshTimer: Timer?
+    private let pauseButton = HoverIconButton()
+    private let stopButton = HoverIconButton()
     private var paused = false
 
     override init(frame frameRect: NSRect) {
@@ -105,23 +115,26 @@ final class AudioHUDView: NSView {
         timeField.frame = NSRect(x: 60, y: 14, width: 62, height: 20)
         addSubview(timeField)
 
-        configureIconButton(pauseButton, symbol: "pause.fill", action: #selector(pauseTapped))
-        pauseButton.frame = NSRect(x: 134, y: 10, width: 28, height: 28)
-        configureIconButton(stopButton, symbol: "stop.fill", action: #selector(stopTapped))
-        stopButton.frame = NSRect(x: 172, y: 10, width: 28, height: 28)
-        stopButton.contentTintColor = .systemRed
+        configureIconButton(pauseButton, symbol: "pause.fill", tint: .white, toolTip: L("暂停录制"), action: #selector(pauseTapped))
+        pauseButton.frame = NSRect(x: 132, y: 10, width: 28, height: 28)
+        configureIconButton(stopButton, symbol: "stop.fill", tint: .systemRed, toolTip: L("停止录制"), action: #selector(stopTapped))
+        stopButton.frame = NSRect(x: 168, y: 10, width: 28, height: 28)
 
         startPulse()
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    private func configureIconButton(_ button: NSButton, symbol: String, action: Selector) {
-        button.bezelStyle = .texturedRounded
-        button.isBordered = true
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+    private func configureIconButton(_ button: HoverIconButton, symbol: String, tint: NSColor, toolTip: String, action: Selector) {
+        button.cornerRadius = 14
+        button.hoverFillColor = NSColor.white.withAlphaComponent(0.16)
+        button.pressFillColor = NSColor.white.withAlphaComponent(0.28)
+        button.inactiveTintColor = tint
+        button.showsActiveBorder = false
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
-        button.contentTintColor = .white
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(toolTip)
         button.target = self
         button.action = action
         addSubview(button)
@@ -133,6 +146,11 @@ final class AudioHUDView: NSView {
     // MARK: 动画
 
     private func startPulse() {
+        paused = false
+        dot.layer?.opacity = 1.0
+        for bar in bars { bar.layer?.transform = CATransform3DIdentity }
+        guard !Motion.reduceMotion else { return }
+
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1.0
         pulse.toValue = 0.25
@@ -153,48 +171,52 @@ final class AudioHUDView: NSView {
             bounce.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             bar.layer?.add(bounce, forKey: "bounce")
         }
-        paused = false
     }
 
     private func stopAnimations() {
         dot.layer?.removeAnimation(forKey: "pulse")
         bars.forEach { $0.layer?.removeAnimation(forKey: "bounce") }
         paused = true
+        let applyRest = {
+            self.dot.layer?.opacity = 0.7
+            for bar in self.bars {
+                bar.layer?.transform = CATransform3DMakeScale(1, 0.4, 1)
+            }
+        }
+        if Motion.reduceMotion {
+            applyRest()
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Motion.fast
+                context.allowsImplicitAnimation = true
+                applyRest()
+            }
+        }
     }
 
     // MARK: 状态
-
-    var onStateChanged: (() -> Void)?
 
     func apply(state: AudioRecorderController.State, elapsed: TimeInterval) {
         let seconds = Int(elapsed)
         timeField.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
         if state == .paused, !paused {
             stopAnimations()
-            pauseButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
+            let resumeTitle = L("继续录制")
+            pauseButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: resumeTitle)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
-            dot.layer?.backgroundColor = NSColor.systemYellow.cgColor
-            bars.forEach { $0.layer?.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.9).cgColor }
+            pauseButton.toolTip = resumeTitle
+            pauseButton.setAccessibilityLabel(resumeTitle)
+            dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            bars.forEach { $0.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.9).cgColor }
         } else if state == .recording, paused {
             startPulse()
-            pauseButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: nil)?
+            let pauseTitle = L("暂停录制")
+            pauseButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: pauseTitle)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+            pauseButton.toolTip = pauseTitle
+            pauseButton.setAccessibilityLabel(pauseTitle)
             dot.layer?.backgroundColor = NSColor.systemRed.cgColor
             bars.forEach { $0.layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.9).cgColor }
-        }
-    }
-
-    /// 0.5s 刷新；回调返回 false 时停止
-    func scheduledRefresh(_ tick: @escaping () -> Bool) {
-        refreshTimer?.invalidate()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if !tick() {
-                    self.refreshTimer?.invalidate()
-                    self.refreshTimer = nil
-                }
-            }
         }
     }
 }

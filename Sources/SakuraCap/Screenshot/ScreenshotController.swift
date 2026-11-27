@@ -145,7 +145,7 @@ final class ScreenshotController {
     }
 
     /// 从二维码内容里解析出可打开的 http(s) 链接（容忍首尾空白 / 缺 scheme）
-    private static func webURL(from raw: String) -> URL? {
+    static func webURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(" ") else { return nil }
         if let url = URL(string: trimmed),

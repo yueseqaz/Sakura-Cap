@@ -220,8 +220,16 @@ final class MediaEditorWindowPresenter: NSObject, NSWindowDelegate {
                 model.deleteClip(id)
                 return true
             case .audioGain(let id):
-                guard kind == .audioEditor else { return false }
                 model.removeGain(id)
+                return true
+            case .focus(let id) where kind == .workbench:
+                model.removeFocus(id)
+                return true
+            case .annotation(let id) where kind == .workbench:
+                model.removeAnnotation(id)
+                return true
+            case .cue(let id) where kind == .workbench:
+                model.removeCue(id)
                 return true
             default:
                 return false

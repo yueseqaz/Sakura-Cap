@@ -49,11 +49,26 @@ final class SelectionController: NSObject {
         guard windows.isEmpty else { return }
         currentIntent = intent
         currentPurpose = purpose
+        if autoSelectHoveredDisplay, intent == .displayOnly,
+           let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
+            onPicked?(.display(screen.displayID))
+            return
+        }
         previousApp = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         for screen in NSScreen.screens {
             let window = SelectionOverlayWindow(screen: screen, controller: self)
-            window.makeKeyAndOrderFront(nil)
+            if Motion.reduceMotion {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                window.alphaValue = 0
+                window.makeKeyAndOrderFront(nil)
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.10
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    window.animator().alphaValue = 1
+                }
+            }
             window.makeFirstResponder(window.overlayView)
             windows.append(window)
         }
@@ -66,10 +81,6 @@ final class SelectionController: NSObject {
         }
         startHoverTimer()
         updateHover()
-        if autoSelectHoveredDisplay, currentIntent == .displayOnly,
-           let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
-            finish(result: .display(screen.displayID))
-        }
     }
 
     fileprivate func finish(result: SelectionResult?) {
@@ -80,9 +91,17 @@ final class SelectionController: NSObject {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
         }
-        windows.forEach { $0.orderOut(nil) }
+        let closingWindows = windows
         windows.removeAll()
         hoveredDisplayID = 0
+        if result == nil, !Motion.reduceMotion {
+            // 取消框选时温和淡出；确认选择则立刻撤出，绝不挡住紧接着的截图取帧
+            for window in closingWindows {
+                Motion.fadeOutWindow(window, duration: 0.08)
+            }
+        } else {
+            closingWindows.forEach { $0.orderOut(nil) }
+        }
         restoreFocusIfNeeded()
         if let result {
             onPicked?(result)
@@ -139,10 +158,12 @@ final class RegionFrameOverlay {
         hide()
         guard let screen = NSScreen.screens.first(where: { $0.displayID == region.displayID }) else { return }
         let localRect = ScreenCoordinate.appKitLocalRect(fromSCKRect: region.sckRect, in: screen)
-        let frame = CGRect(x: screen.frame.minX + localRect.minX,
-                           y: screen.frame.minY + localRect.minY,
-                           width: localRect.width,
-                           height: localRect.height)
+        let rawFrame = CGRect(x: screen.frame.minX + localRect.minX,
+                              y: screen.frame.minY + localRect.minY,
+                              width: localRect.width,
+                              height: localRect.height)
+        // 外扩 3pt 并设 sharingType = .none，框线提示清晰且绝不录进画面
+        let frame = rawFrame.insetBy(dx: -3, dy: -3).intersection(screen.frame)
         let window = NSWindow(contentRect: frame,
                               styleMask: .borderless,
                               backing: .buffered,
@@ -153,22 +174,23 @@ final class RegionFrameOverlay {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.ignoresMouseEvents = true
         window.hasShadow = false
-        window.sharingType = .readOnly
+        window.sharingType = .none
         window.contentView = RegionFrameView(frame: NSRect(origin: .zero, size: frame.size))
-        window.orderFrontRegardless()
         self.window = window
+        Motion.fadeInWindow(window, finalOrigin: frame.origin, duration: Motion.fast)
     }
 
     func hide() {
-        window?.orderOut(nil)
-        window = nil
+        guard let window else { return }
+        self.window = nil
+        Motion.fadeOutWindow(window, duration: Motion.fast)
     }
 }
 
 private final class RegionFrameView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemBlue.withAlphaComponent(0.95).setStroke()
-        let path = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2))
+        let path = NSBezierPath(rect: bounds.insetBy(dx: 1.5, dy: 1.5))
         path.lineWidth = 3
         path.stroke()
     }
@@ -230,6 +252,12 @@ final class SelectionOverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override func resetCursorRects() {
+        if controller?.currentIntent == .regionOnly {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+    }
+
     func refreshHover(displayID: CGDirectDisplayID) {
         hoveredDisplayID = displayID
         needsDisplay = true
@@ -269,6 +297,7 @@ final class SelectionOverlayView: NSView {
             let recognition = controller?.currentPurpose == .ocr || controller?.currentPurpose == .qr || controller?.currentPurpose == .translate
             let minimum: CGFloat = recognition ? 3 : 24
             guard rect.width >= minimum, rect.height >= minimum else {
+                Toast.show(title: L("选区过小，请拖动框选更大区域"), detail: nil, level: .screenSaver + 2)
                 needsDisplay = true
                 return
             }
@@ -308,8 +337,11 @@ final class SelectionOverlayView: NSView {
             let rect = Self.normalized(a, c).intersection(bounds)
             fillDim(cutout: rect)
             drawBorder(rect, color: accent, lineWidth: 3)
+            let pillY = rect.maxY + 24 <= bounds.height - 16
+                ? rect.maxY + 24
+                : (rect.minY - 24 >= 16 ? rect.minY - 24 : rect.maxY - 24)
             drawPill("\(Int(rect.width)) × \(Int(rect.height))",
-                     center: NSPoint(x: rect.midX, y: min(bounds.height - 34, rect.maxY + 24)))
+                     center: NSPoint(x: rect.midX, y: pillY))
             return
         }
 
@@ -323,8 +355,20 @@ final class SelectionOverlayView: NSView {
                      center: NSPoint(x: bounds.midX, y: bounds.height - 48))
         case .regionOnly:
             fillDim(cutout: nil)
-            drawPill(L("拖拽框选录制区域（区域不跨屏），按 Esc 取消"),
+            drawPill(Self.regionHint(for: controller?.currentPurpose ?? .record),
                      center: NSPoint(x: bounds.midX, y: bounds.height - 48))
+        }
+    }
+
+    private static func regionHint(for purpose: SelectionPurpose) -> String {
+        switch purpose {
+        case .screenshot: return L("拖拽框选截图区域，按 Esc 取消")
+        case .ocr: return L("拖拽框选要识别文字的区域，按 Esc 取消")
+        case .qr: return L("拖拽框选二维码或条码区域，按 Esc 取消")
+        case .translate: return L("拖拽框选要翻译的区域，按 Esc 取消")
+        case .scrolling: return L("拖拽框选滚动截屏区域，按 Esc 取消")
+        case .aiImage, .aiOCR: return L("拖拽框选要提问的区域，按 Esc 取消")
+        case .record: return L("拖拽框选录制区域（区域不跨屏），按 Esc 取消")
         }
     }
 
@@ -354,10 +398,12 @@ final class SelectionOverlayView: NSView {
         ]
         let attributed = NSAttributedString(string: string, attributes: attributes)
         let size = attributed.size()
-        let pillRect = NSRect(x: center.x - size.width / 2 - 12,
-                              y: center.y - 10,
-                              width: size.width + 24,
-                              height: size.height + 14)
+        let pillWidth = size.width + 24
+        let pillHeight = size.height + 14
+        let rawX = center.x - pillWidth / 2
+        let clampedX = min(max(12, rawX), max(12, bounds.width - pillWidth - 12))
+        let clampedY = min(max(12, center.y - 10), max(12, bounds.height - pillHeight - 12))
+        let pillRect = NSRect(x: clampedX, y: clampedY, width: pillWidth, height: pillHeight)
         let pill = NSBezierPath(roundedRect: pillRect, xRadius: 10, yRadius: 10)
         NSColor.black.withAlphaComponent(0.55).setFill()
         pill.fill()

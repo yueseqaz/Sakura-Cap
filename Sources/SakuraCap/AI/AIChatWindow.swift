@@ -198,12 +198,24 @@ final class AIChatViewModel: ObservableObject {
     func stopTapped() { cancelStreaming() }
 }
 
+@MainActor
+final class AIChatPresenterHost: ObservableObject {
+    @Published var model: AIChatViewModel
+    init(model: AIChatViewModel) { self.model = model }
+}
+
+private struct AIChatHostView: View {
+    @ObservedObject var host: AIChatPresenterHost
+    var body: some View { AIChatView(model: host.model) }
+}
+
 /// AI 聊天窗口（单实例复用）：菜单 / 标注页 / 截屏问 AI 共用入口
 @MainActor
 final class AIChatPresenter {
     static let shared = AIChatPresenter()
 
     private var window: NSWindow?
+    private var host: AIChatPresenterHost?
     private(set) var model: AIChatViewModel?
 
     /// 打开窗口：session 为空则续接最近会话（没有则新建）
@@ -229,8 +241,8 @@ final class AIChatPresenter {
     private func present(model: AIChatViewModel) {
         NSApp.activate(ignoringOtherApps: true)
         self.model = model
-        if let window {
-            window.contentView = NSHostingView(rootView: AIChatView(model: model))
+        if let window, let host {
+            host.model = model
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -245,14 +257,16 @@ final class AIChatPresenter {
         window.sharingType = .readOnly
         WindowPresentation.configure(window)
         window.minSize = NSSize(width: 380, height: 460)
-        window.contentView = NSHostingView(rootView: AIChatView(model: model))
+        let host = AIChatPresenterHost(model: model)
+        self.host = host
+        window.contentView = NSHostingView(rootView: AIChatHostView(host: host))
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
         self.window = window
     }
 }
 
-/// 附件缩略图：点击放大查看，右上角移除（热区 22pt，完整露出）
+/// 附件缩略图：点击放大查看，右上角移除（带对比底托，高亮图也清晰）
 private struct StagedThumb: View {
     let name: String
     let model: AIChatViewModel
@@ -274,11 +288,14 @@ private struct StagedThumb: View {
             Button {
                 model.removeStagedImage(name)
             } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Color.black.opacity(0.68)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 0.5))
                     .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .offset(x: 7, y: -7)
@@ -298,11 +315,17 @@ struct AIChatView: View {
     }
 }
 
+private final class ChatPaneUIState: ObservableObject {
+    @Published var confirmNewSession = false
+}
+
 /// 聊天主体（顶栏 + 消息列表 + 输入区），独立窗口与历史窗口共用
 struct ChatPane: View {
     @ObservedObject var model: AIChatViewModel
     @StateObject private var scrollState = ChatScrollState()
     @StateObject private var composerState = ChatComposerState()
+    @StateObject private var ui = ChatPaneUIState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -346,10 +369,20 @@ struct ChatPane: View {
                     .foregroundStyle(.tertiary)
                     .help(L("早期对话已压缩为摘要，随对话滚动更新"))
             }
-            Button { model.startNewSession() } label: {
+            Button {
+                if model.isStreaming || !model.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.stagedImages.isEmpty {
+                    ui.confirmNewSession = true
+                } else {
+                    model.startNewSession()
+                }
+            } label: {
                 Label(L("新对话"), systemImage: "square.and.pencil")
             }
             .buttonStyle(SettingsButtonStyle())
+            .confirmationDialog(L("确定开始新对话吗？"), isPresented: $ui.confirmNewSession, titleVisibility: .visible) {
+                Button(L("开始新对话"), role: .destructive) { model.startNewSession() }
+                Button(L("取消"), role: .cancel) {}
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -458,8 +491,13 @@ struct ChatPane: View {
                         .allowsHitTesting(false)
                 }
                 EditableText(text: $model.input, font: .systemFont(ofSize: 14),
+                             autoFocus: true,
                              onCommit: { model.send() },
-                             onHeightChange: { composerState.height = $0 },
+                             onHeightChange: { newHeight in
+                                 withAnimation(Motion.quick(reduceMotion)) {
+                                     composerState.height = newHeight
+                                 }
+                             },
                              onCompositionChange: { composerState.isComposing = $0 })
                     .frame(height: composerState.height)
                     .accessibilityLabel(L("消息输入"))
@@ -505,11 +543,18 @@ private final class ChatComposerState: ObservableObject {
     @Published var isComposing = false
 }
 
+private final class MessageBubbleState: ObservableObject {
+    @Published var isHovered = false
+    @Published var copied = false
+}
+
 /// 单条消息气泡：用户（右、纯文本+图片）/ 助手（左、Markdown）
 private struct MessageBubble: View {
     let message: AIChatMessage
     let model: AIChatViewModel
     var streaming = false
+    @StateObject private var bubble = MessageBubbleState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -559,16 +604,39 @@ private struct MessageBubble: View {
                 }
                 if streaming {
                     HStack(spacing: 6) {
-                        Circle().fill(SettingsAppearance.color(SettingsAppearance.focus)).frame(width: 5, height: 5)
+                        Circle()
+                            .fill(SettingsAppearance.color(SettingsAppearance.focus))
+                            .frame(width: 5, height: 5)
+                            .hudPulse(active: true)
                         Text(L("正在生成…"))
                             .font(SettingsAppearance.detailFont)
                             .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
                     }
                     .padding(.top, 2)
+                } else if !message.text.isEmpty {
+                    HStack(spacing: 6) {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(message.text, forType: .string)
+                            withAnimation(Motion.quick(reduceMotion)) { bubble.copied = true }
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                withAnimation(Motion.quick(reduceMotion)) { bubble.copied = false }
+                            }
+                        } label: {
+                            Label(bubble.copied ? L("已复制") : L("复制"), systemImage: bubble.copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11))
+                                .foregroundStyle(SettingsAppearance.color(bubble.copied ? SettingsAppearance.success : SettingsAppearance.secondary))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .opacity(bubble.isHovered || bubble.copied ? 1 : 0)
+                    .animation(Motion.quick(reduceMotion), value: bubble.isHovered)
                 }
             }
             if message.role == .assistant { Spacer(minLength: 32) }
         }
+        .onHover { bubble.isHovered = $0 }
     }
 }
 

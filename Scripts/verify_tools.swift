@@ -13,6 +13,9 @@ func L(_ key: String) -> String {
 enum Toast {
     static func show(title: String, detail: String?) {}
     static func show(title: String, detail: String?, actionTitle: String, action: @escaping () -> Void) {}
+    static func showSuccess(title: String, detail: String? = nil) {}
+    static func showError(title: String, detail: String? = nil) {}
+    static func showLoading(title: String, detail: String? = nil) {}
 }
 
 @main

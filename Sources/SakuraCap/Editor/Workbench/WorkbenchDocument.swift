@@ -58,6 +58,23 @@ struct WorkbenchAudioGain: Identifiable, Equatable {
     var volume: Double
 }
 
+/// 字幕配音片段（TTS 生成）：锚定在源时间起点，随字幕/剪辑自动对齐时间轴。
+struct WorkbenchTTSSegment: Identifiable, Equatable {
+    let id: UUID
+    let cueID: UUID
+    var sourceStart: Double
+    var audioPath: String
+    var duration: Double
+
+    init(id: UUID = UUID(), cueID: UUID, sourceStart: Double, audioPath: String, duration: Double) {
+        self.id = id
+        self.cueID = cueID
+        self.sourceStart = sourceStart
+        self.audioPath = audioPath
+        self.duration = duration
+    }
+}
+
 /// 一份可撤销的剪辑文档。所有字段为值类型，撤销/重做直接快照整个结构体。
 struct WorkbenchDocument: Equatable {
     var clips: [WorkbenchClip] = []
@@ -67,6 +84,10 @@ struct WorkbenchDocument: Equatable {
     var audioGains: [WorkbenchAudioGain] = []
     /// 字幕条：与【时间轴时间】对齐（转写自当前合成），可在时间轴字幕轨上编辑
     var subtitles: [SubtitleCue] = []
+    /// 字幕配音片段：由 TTS 生成并合入合成音轨
+    var ttsSegments: [WorkbenchTTSSegment] = []
+    var ttsVolume: Double = 1.0
+    var ttsMuted: Bool = false
     /// A global watermark follows the edited video timeline and is rendered at export.
     var watermark: WatermarkConfiguration?
 
@@ -108,6 +129,26 @@ struct WorkbenchDocument: Equatable {
         return cursor
     }
 
+    /// Computes non-overlapping timeline placements for synthesized TTS segments, clamped to totalDuration.
+    func placedTTSSegments(totalDuration: Double) -> [(segment: WorkbenchTTSSegment, start: Double, duration: Double)] {
+        let sorted = ttsSegments.sorted {
+            timelineTime(forSource: $0.sourceStart) < timelineTime(forSource: $1.sourceStart)
+        }
+        var result: [(segment: WorkbenchTTSSegment, start: Double, duration: Double)] = []
+        result.reserveCapacity(sorted.count)
+        for (index, segment) in sorted.enumerated() {
+            let start = max(0, timelineTime(forSource: segment.sourceStart))
+            let nextStart = index + 1 < sorted.count
+                ? max(start, timelineTime(forSource: sorted[index + 1].sourceStart))
+                : .infinity
+            let endBound = totalDuration > 0 ? min(nextStart, totalDuration) : nextStart
+            let allowed = min(segment.duration, max(0, endBound - start))
+            guard allowed > 0.05 else { continue }
+            result.append((segment, start, allowed))
+        }
+        return result
+    }
+
     /// 播放头所在片段（含时间轴起点与下标）
     func clip(atTimeline t: Double) -> (clip: WorkbenchClip, index: Int, start: Double)? {
         var cursor = 0.0
@@ -127,6 +168,7 @@ struct WorkbenchDocument: Equatable {
         annotations.removeAll { $0.sourceIn >= sourceIn - 0.001 && $0.sourceOut <= sourceOut + 0.001 }
         audioGains.removeAll { $0.sourceIn >= sourceIn - 0.001 && $0.sourceOut <= sourceOut + 0.001 }
         subtitles.removeAll { $0.start >= sourceIn - 0.001 && $0.end <= sourceOut + 0.001 }
+        ttsSegments.removeAll { $0.sourceStart >= sourceIn - 0.001 && $0.sourceStart <= sourceOut + 0.001 }
     }
 }
 
@@ -148,13 +190,16 @@ enum WorkbenchEngine {
     struct BuiltTimeline {
         let composition: AVMutableComposition
         let audioTrackIDs: [CMPersistentTrackID]   // 与文档 lanes 一一对应
+        let ttsTrackID: CMPersistentTrackID?
         let duration: Double
     }
 
     /// 按文档把片段拼成 AVMutableComposition（元数据级操作，不解码）。
     static func build(asset: AVAsset, document: WorkbenchDocument,
                       videoSource: AVAssetTrack?, audioSources: [AVAssetTrack]) async throws -> BuiltTimeline {
-        guard videoSource != nil || !audioSources.isEmpty else { throw EngineError.noTracks }
+        guard videoSource != nil || !audioSources.isEmpty || !document.ttsSegments.isEmpty else {
+            throw EngineError.noTracks
+        }
         let composition = AVMutableComposition()
 
         var cursor = CMTime.zero
@@ -170,6 +215,7 @@ enum WorkbenchEngine {
         }
 
         var audioTrackIDs: [CMPersistentTrackID] = []
+        var maxAudioCursor = CMTime.zero
         for source in audioSources {
             let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             var audioCursor = CMTime.zero
@@ -179,11 +225,33 @@ enum WorkbenchEngine {
                 try? track?.insertTimeRange(range, of: source, at: audioCursor)
                 audioCursor = CMTimeAdd(audioCursor, range.duration)
             }
+            if CMTimeCompare(audioCursor, maxAudioCursor) > 0 { maxAudioCursor = audioCursor }
             if let id = track?.trackID { audioTrackIDs.append(id) }
         }
 
+        let totalDuration = CMTimeGetSeconds(videoSource != nil ? cursor : maxAudioCursor)
+        var ttsTrackID: CMPersistentTrackID?
+        if !document.ttsSegments.isEmpty,
+           let ttsTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            var insertedAny = false
+            for placed in document.placedTTSSegments(totalDuration: totalDuration) {
+                guard FileManager.default.fileExists(atPath: placed.segment.audioPath) else { continue }
+                let ttsAsset = AVURLAsset(url: URL(fileURLWithPath: placed.segment.audioPath))
+                guard let sourceTrack = try? await ttsAsset.loadTracks(withMediaType: .audio).first else { continue }
+                let range = CMTimeRange(start: .zero, duration: CMTime(seconds: placed.duration, preferredTimescale: 600))
+                if (try? ttsTrack.insertTimeRange(range, of: sourceTrack, at: CMTime(seconds: placed.start, preferredTimescale: 600))) != nil {
+                    insertedAny = true
+                }
+            }
+            if insertedAny {
+                ttsTrackID = ttsTrack.trackID
+            } else {
+                composition.removeTrack(ttsTrack)
+            }
+        }
+
         return BuiltTimeline(composition: composition, audioTrackIDs: audioTrackIDs,
-                             duration: CMTimeGetSeconds(cursor))
+                             ttsTrackID: ttsTrackID, duration: totalDuration)
     }
 
     /// 画面特效合成器：聚焦缩放 + 马赛克 + 标注叠加（特效按源时间锚定，
@@ -273,12 +341,15 @@ enum WorkbenchEngine {
     /// 音频混音：整轨音量/静音 + 片段静音 + 淡入淡出 + 音量段。
     /// 在所有「音量拐点」（片段边界、淡入淡出端点、音量段首尾、文档首尾）上采样求值，
     /// 交给 AVAudioMix 在拐点间线性插值。
-    static func audioMix(document: WorkbenchDocument, audioTrackIDs: [CMPersistentTrackID]) -> AVAudioMix? {
-        guard audioTrackIDs.count == document.lanes.count, !audioTrackIDs.isEmpty else { return nil }
-        let hasNoEdits = document.lanes.allSatisfy { $0.volume == 1 && !$0.muted }
+    static func audioMix(document: WorkbenchDocument,
+                         audioTrackIDs: [CMPersistentTrackID],
+                         ttsTrackID: CMPersistentTrackID? = nil) -> AVAudioMix? {
+        let ttsNeedsMix = ttsTrackID != nil && (document.ttsMuted || abs(document.ttsVolume - 1) > 0.001)
+        guard !audioTrackIDs.isEmpty || ttsNeedsMix else { return nil }
+        let hasNoSourceEdits = document.lanes.allSatisfy { $0.volume == 1 && !$0.muted }
             && document.clips.allSatisfy { !$0.muted && $0.fadeIn == 0 && $0.fadeOut == 0 }
             && document.audioGains.isEmpty
-        if hasNoEdits { return nil }
+        if hasNoSourceEdits && !ttsNeedsMix { return nil }
 
         // 音量段投影到时间轴（源时间锚定）
         func gainRanges(_ laneIndex: Int) -> [(start: Double, end: Double, volume: Double)] {
@@ -308,7 +379,8 @@ enum WorkbenchEngine {
         }
 
         let mix = AVMutableAudioMix()
-        mix.inputParameters = audioTrackIDs.enumerated().map { index, trackID in
+        var params: [AVMutableAudioMixInputParameters] = audioTrackIDs.enumerated().compactMap { index, trackID in
+            guard document.lanes.indices.contains(index) else { return nil }
             let lane = document.lanes[index]
             let parameters = AVMutableAudioMixInputParameters()
             parameters.trackID = trackID
@@ -340,6 +412,14 @@ enum WorkbenchEngine {
             }
             return parameters
         }
+        if let ttsTrackID {
+            let ttsParams = AVMutableAudioMixInputParameters()
+            ttsParams.trackID = ttsTrackID
+            let volume = document.ttsMuted ? 0 : Float(max(0, min(1, document.ttsVolume)))
+            ttsParams.setVolume(volume, at: .zero)
+            params.append(ttsParams)
+        }
+        mix.inputParameters = params
         return mix
     }
 }

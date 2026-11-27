@@ -14,7 +14,9 @@ final class ImageConvertToolController: NSObject {
     private let formats = ImageOutputFormat.available
     private let worker = ImageConversionWorker()
     private var estimateTask: Task<Void, Never>?
+    private var convertTask: Task<Void, Never>?
     private var estimateWaiting = false
+    private var isEstimating = false
     private var estimateID = UUID()
     private var estimatedSizes: [URL: Int] = [:]
     private var previewImages: [URL: NSImage] = [:]
@@ -24,11 +26,14 @@ final class ImageConvertToolController: NSObject {
     private var skipsCompression = false
 
     private var tableView: NSTableView!
+    private var emptyLabel: NSTextField!
     private var hintLabel: NSTextField!
     private var qualitySlider: NSSlider!
     private var qualityLabel: NSTextField!
     private var qualityTitleLabel: NSTextField!
     private var convertButton: NSButton!
+    private var removeButton: NSButton!
+    private var progressIndicator: NSProgressIndicator!
     private var formatPopup: NSPopUpButton!
     private var noCompressionButton: NSButton!
     private var estimateLabel: NSTextField!
@@ -98,11 +103,18 @@ final class ImageConvertToolController: NSObject {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         dropArea.addSubview(scroll)
 
+        emptyLabel = NSTextField(labelWithString: L("拖入图片到这里，或点击「添加图片」"))
+        emptyLabel.font = .systemFont(ofSize: 13)
+        emptyLabel.textColor = .tertiaryLabelColor
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        dropArea.addSubview(emptyLabel)
+
         // 顶栏
         let addButton = NSButton(title: L("添加图片…"), target: self, action: #selector(addTapped))
         addButton.bezelStyle = .rounded
-        let removeButton = NSButton(title: L("移除所选"), target: self, action: #selector(removeSelectedTapped))
-        removeButton.bezelStyle = .rounded
+        let removeBtn = NSButton(title: L("移除所选"), target: self, action: #selector(removeSelectedTapped))
+        removeBtn.bezelStyle = .rounded
+        removeButton = removeBtn
 
         formatPopup = NSPopUpButton()
         formatPopup.addItem(withTitle: "None")
@@ -142,15 +154,20 @@ final class ImageConvertToolController: NSObject {
 
         convertButton = NSButton(title: L("转换"), target: self, action: #selector(convertTapped))
         convertButton.bezelStyle = .rounded
+        convertButton.bezelColor = .controlAccentColor
         convertButton.keyEquivalent = "\r"
-        convertButton.contentTintColor = .controlAccentColor
+
+        progressIndicator = NSProgressIndicator()
+        progressIndicator.style = .spinning
+        progressIndicator.controlSize = .small
+        progressIndicator.isHidden = true
 
         let bar = NSVisualEffectView()
         bar.material = .windowBackground
         bar.blendingMode = .withinWindow
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.addSubview(estimateLabel)
-        let fileRow = NSStackView(views: [addButton, removeButton, hintLabel])
+        let fileRow = NSStackView(views: [addButton, removeBtn, hintLabel])
         let qualityRow = NSStackView(views: [qualitySlider, qualityLabel, noCompressionButton])
         qualityRow.spacing = 6
         let formatGroup = NSStackView(views: [formatLabel, formatPopup])
@@ -160,7 +177,7 @@ final class ImageConvertToolController: NSObject {
             group.alignment = .leading
             group.spacing = 4
         }
-        let settingsRow = NSStackView(views: [formatGroup, qualityGroup, NSView(), convertButton])
+        let settingsRow = NSStackView(views: [formatGroup, qualityGroup, NSView(), progressIndicator, convertButton])
         for row in [fileRow, settingsRow] {
             row.orientation = .horizontal
             row.spacing = 8
@@ -188,6 +205,8 @@ final class ImageConvertToolController: NSObject {
             scroll.leadingAnchor.constraint(equalTo: dropArea.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: dropArea.trailingAnchor, constant: -8),
             scroll.bottomAnchor.constraint(equalTo: dropArea.bottomAnchor, constant: -8),
+            emptyLabel.centerXAnchor.constraint(equalTo: dropArea.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: dropArea.centerYAnchor),
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: footnote.topAnchor),
@@ -211,7 +230,7 @@ final class ImageConvertToolController: NSObject {
         window.contentView = container
         self.window = window
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
         refreshUI()
     }
 
@@ -235,12 +254,23 @@ final class ImageConvertToolController: NSObject {
 
     private func refreshUI() {
         tableView?.reloadData()
+        emptyLabel?.isHidden = !items.isEmpty
         let adjustable = format?.supportsCompressionQuality ?? true
         qualitySlider.isEnabled = adjustable && !skipsCompression && !converting
         qualityLabel.stringValue = skipsCompression || !adjustable ? "None" : "\(Int((quality * 100).rounded()))%"
         noCompressionButton.isEnabled = !converting
         formatPopup.isEnabled = !converting
-        convertButton.isEnabled = !items.isEmpty && !converting
+        removeButton.isEnabled = !converting && !(tableView?.selectedRowIndexes.isEmpty ?? true)
+        convertButton.isEnabled = !items.isEmpty
+        convertButton.title = converting ? L("取消") : L("转换")
+        convertButton.keyEquivalent = converting ? "" : "\r"
+        if converting {
+            progressIndicator?.isHidden = false
+            progressIndicator?.startAnimation(nil)
+        } else {
+            progressIndicator?.stopAnimation(nil)
+            progressIndicator?.isHidden = true
+        }
         if !converting {
             hintLabel.stringValue = items.isEmpty
                 ? L("拖入图片到这里，或点击「添加图片」")
@@ -255,17 +285,27 @@ final class ImageConvertToolController: NSObject {
 
     private func scheduleEstimates() {
         estimateID = UUID()
+        let activeURLs = Set(items.map(\.url))
+        previewImages = previewImages.filter { activeURLs.contains($0.key) }
         estimatedSizes.removeAll()
-        previewImages.removeAll()
         estimateFailures.removeAll()
-        tableView.reloadData()
         guard !items.isEmpty else {
             estimateTask?.cancel()
             estimateWaiting = false
+            isEstimating = false
+            tableView.reloadData()
             estimateLabel.stringValue = L("添加图片以预览输出大小")
             return
         }
         guard window?.isVisible == true else { return }
+        isEstimating = true
+        // 拖动滑块时保留上一帧缩略图避免闪烁，同时将输出大小置为计算中（"…"）避免显示过期数值
+        if let col = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == "estimated" }) {
+            tableView.reloadData(forRowIndexes: IndexSet(integersIn: 0..<items.count),
+                                 columnIndexes: IndexSet(integer: col))
+        } else {
+            tableView.reloadData()
+        }
         estimateLabel.stringValue = L("正在计算输出大小…")
         // Throttle rather than debounce: a continuous drag must not postpone the
         // first encode forever. Read the newest controls when this short wait ends.
@@ -280,6 +320,8 @@ final class ImageConvertToolController: NSObject {
                 let snapshot = self.items
                 let settings = self.options
                 let id = self.estimateID
+                var completedCount = 0
+                self.estimateFailures.removeAll()
                 for item in snapshot {
                     do {
                         let preview = try await worker.preview(source: item.url, options: settings)
@@ -291,23 +333,24 @@ final class ImageConvertToolController: NSObject {
                         guard !Task.isCancelled, self.estimateID == id else { return }
                         self.estimateFailures.insert(item.url)
                     }
+                    completedCount += 1
                     if let row = self.items.firstIndex(where: { $0.url == item.url }) {
                         self.tableView.reloadData(forRowIndexes: IndexSet(integer: row),
                                                   columnIndexes: IndexSet(integersIn: 0..<self.tableView.numberOfColumns))
                     }
-                    self.updateEstimateSummary()
+                    self.updateEstimateSummary(completed: completedCount, total: snapshot.count)
                 }
-                self.updateEstimateSummary()
+                self.isEstimating = false
+                self.updateEstimateSummary(completed: completedCount, total: snapshot.count)
             } catch { /* A newer slider value or a closed window cancels this preview. */ }
         }
     }
 
-    private func updateEstimateSummary() {
+    private func updateEstimateSummary(completed: Int, total: Int) {
         let original = items.reduce(Int64(0)) { $0 + Int64($1.fileSize) }
         let output = estimatedSizes.values.reduce(Int64(0)) { $0 + Int64($1) }
-        let completed = estimatedSizes.count + estimateFailures.count
-        if completed < items.count {
-            estimateLabel.stringValue = String(format: L("正在计算输出大小… %d / %d"), completed, items.count)
+        if completed < total {
+            estimateLabel.stringValue = String(format: L("正在计算输出大小… %d / %d"), completed, total)
             return
         }
         guard estimateFailures.isEmpty else {
@@ -329,7 +372,14 @@ final class ImageConvertToolController: NSObject {
     // MARK: - 转换
 
     @objc private func convertTapped() {
-        guard !converting else { return }
+        if converting {
+            convertTask?.cancel()
+            convertTask = nil
+            converting = false
+            refreshUI()
+            Toast.show(title: L("已取消转换"), detail: nil)
+            return
+        }
         guard !items.isEmpty else {
             Toast.show(title: L("没有可转换的图片"), detail: nil)
             return
@@ -337,11 +387,12 @@ final class ImageConvertToolController: NSObject {
         converting = true
         estimateTask?.cancel()
         estimateWaiting = false
+        isEstimating = false
         estimateID = UUID()
         let snapshot = items
         let settings = options
         refreshUI()
-        Task { await runConversion(items: snapshot, options: settings) }
+        convertTask = Task { await runConversion(items: snapshot, options: settings) }
     }
 
     private func runConversion(items: [ConvertItem], options: ImageConversionOptions) async {
@@ -349,24 +400,30 @@ final class ImageConvertToolController: NSObject {
         var outputs: [URL] = []
         var failures = 0
         for (index, item) in items.enumerated() {
+            if Task.isCancelled { break }
             await MainActor.run {
                 hintLabel.stringValue = String(format: L("转换中 %d / %d…"), index + 1, total)
             }
             do {
                 let output = try await worker.convert(source: item.url, options: options)
                 outputs.append(output)
+            } catch is CancellationError {
+                break
             } catch {
                 failures += 1
                 Log.app.error("图片转换失败 \(item.url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
+        let cancelled = Task.isCancelled
         await MainActor.run {
+            convertTask = nil
             converting = false
             refreshUI()
+            guard !cancelled else { return }
             if failures > 0 {
-                Toast.show(title: String(format: L("已转换 %d 张，失败 %d 张"), outputs.count, failures), detail: nil)
+                Toast.showError(title: String(format: L("已转换 %d 张，失败 %d 张"), outputs.count, failures))
             } else {
-                Toast.show(title: String(format: L("已转换 %d 张图片"), outputs.count), detail: nil)
+                Toast.showSuccess(title: String(format: L("已转换 %d 张图片"), outputs.count))
             }
             if !outputs.isEmpty {
                 NSWorkspace.shared.activateFileViewerSelecting(outputs)
@@ -382,8 +439,13 @@ final class ImageConvertToolController: NSObject {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = true
         panel.message = L("选择要转换的图片")
-        guard panel.runModal() == .OK else { return }
-        add(urls: panel.urls)
+        if let window {
+            panel.beginSheetModal(for: window) { [weak self] response in
+                if response == .OK { self?.add(urls: panel.urls) }
+            }
+        } else if panel.runModal() == .OK {
+            add(urls: panel.urls)
+        }
     }
 
     @objc private func removeSelectedTapped() {
@@ -421,8 +483,16 @@ final class ImageConvertToolController: NSObject {
 extension ImageConvertToolController: NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         estimateTask?.cancel()
+        convertTask?.cancel()
+        convertTask = nil
+        converting = false
         estimateWaiting = false
+        isEstimating = false
         estimateID = UUID()
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        removeButton?.isEnabled = !converting && !(tableView?.selectedRowIndexes.isEmpty ?? true)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
@@ -465,6 +535,7 @@ extension ImageConvertToolController: NSTableViewDataSource, NSTableViewDelegate
 /// 接收拖入图片文件的容器
 final class ImageConvertDropView: NSView {
     var onDrop: (([URL]) -> Void)?
+    private var isDragTargeted = false { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -473,12 +544,33 @@ final class ImageConvertDropView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isDragTargeted else { return }
+        SettingsAppearance.accent.withAlphaComponent(0.08).setFill()
+        bounds.fill()
+        SettingsAppearance.accent.setStroke()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 4), xRadius: 8, yRadius: 8)
+        path.lineWidth = 2
+        path.stroke()
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            ? .copy : []
+        let accepts = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        isDragTargeted = accepts
+        return accepts ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDragTargeted = false
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                                options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }

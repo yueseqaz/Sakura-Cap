@@ -107,7 +107,7 @@ final class WebsiteCapture: NSObject, NSApplicationDelegate {
         switch number {
         case 1:
             scene = "inline"
-            InlineScreenshotController.shared.present(snapshots: [(screen, desktop)], intent: .regionOnly,
+            InlineScreenshotController.shared.present(snapshots: [(screen, desktop)],
                 pointer: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
             if let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView is InlineScreenshotView }),
                let view = window.contentView as? InlineScreenshotView {

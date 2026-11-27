@@ -1,4 +1,5 @@
 import AppKit
+import CoreML
 import CoreText
 import Vision
 
@@ -11,6 +12,20 @@ enum OCR {
         case empty
         case failed(Error)
     }
+
+    private enum Backend: String {
+        case automatic, cpu
+
+        static var preferred: Self {
+            // TextRecognition's E5RT path can fail repeatedly on macOS 26 and later.
+            if #available(macOS 26.0, *) { return .cpu }
+            return .automatic
+        }
+
+        var fallback: Self { self == .cpu ? .automatic : .cpu }
+    }
+
+    private enum ConfigurationError: Error { case cpuUnavailable }
 
     static func preparedImage(_ image: CGImage) -> CGImage {
         let shortest = min(image.width, image.height)
@@ -27,38 +42,49 @@ enum OCR {
     }
 
     static func recognize(_ image: CGImage) async -> Outcome {
+        await Task.detached(priority: .userInitiated) {
+            OCRWorker.recognize(image)
+        }.value
+    }
+
+    // Only the short-lived worker may initialize Vision's text runtime. Selecting
+    // CPU compute stages does not prevent TextRecognition from using E5RT inside
+    // the same process (confirmed by CPU + automatic failures in system logs).
+    static func recognizeInWorker(_ image: CGImage) -> Outcome {
         let prepared = preparedImage(image)
-        switch await attempt(prepared) {
-        case .success(let text):
+        let preferred = Backend.preferred
+        do {
+            let text = try readText(from: prepared, backend: preferred)
             return text.isEmpty ? .empty : .text(text)
-        case .failure(let error):
-            Log.app.error("OCR 失败(第 1 次): \(describe(error), privacy: .public) image=\(image.width)x\(image.height, privacy: .public)")
+        } catch {
+            Log.app.error("OCR \(preferred.rawValue, privacy: .public) 失败: \(describe(error), privacy: .public) image=\(image.width)x\(image.height, privacy: .public)")
         }
-        // macOS 26/27 的 TextRecognition 走 ANE（E5RT），偶发 E5RT Code 13 等错误；
-        // 稍等重试一次通常能恢复，失败时再如实报错。
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        switch await attempt(prepared) {
-        case .success(let text):
-            Log.app.notice("OCR 重试成功")
+
+        let fallback = preferred.fallback
+        do {
+            let text = try readText(from: prepared, backend: fallback)
+            Log.app.notice("OCR \(fallback.rawValue, privacy: .public) 重试成功")
             return text.isEmpty ? .empty : .text(text)
-        case .failure(let error):
-            Log.app.error("OCR 失败(第 2 次): \(describe(error), privacy: .public)")
+        } catch {
+            Log.app.error("OCR \(fallback.rawValue, privacy: .public) 重试失败: \(describe(error), privacy: .public)")
+        }
+        // Revision 2 still supports Chinese + English in accurate mode; do
+        // not use .fast as a fallback, since it does not support Chinese.
+        do {
+            let text = try readText(from: prepared, backend: .cpu, revision: VNRecognizeTextRequestRevision2)
+            Log.app.notice("OCR revision 2 CPU 重试成功")
+            return text.isEmpty ? .empty : .text(text)
+        } catch {
+            Log.app.error("OCR revision 2 CPU 重试失败: \(describe(error), privacy: .public)")
             return .failed(error)
         }
     }
 
-    private static func attempt(_ image: CGImage) async -> Result<String, Error> {
-        await Task.detached(priority: .userInitiated) {
-            let request = makeRequest()
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            do {
-                try handler.perform([request])
-                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                return .success(lines.joined(separator: "\n"))
-            } catch {
-                return .failure(error)
-            }
-        }.value
+    private static func readText(from image: CGImage, backend: Backend, revision: Int? = nil) throws -> String {
+        let request = try makeRequest(backend: backend, revision: revision)
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        return lines.joined(separator: "\n")
     }
 
     private static func describe(_ error: Error) -> String {
@@ -81,19 +107,39 @@ enum OCR {
         CTLineDraw(line, context)
         guard let image = context.makeImage() else { return }
         do {
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([makeRequest()])
-            Log.app.debug("OCR 预热完成")
+            switch OCRWorker.recognize(image) {
+            case .failed(let error): throw error
+            case .text, .empty: Log.app.debug("OCR 预热完成")
+            }
         } catch {
-            // 预热失败意味着后续 OCR 大概率也会失败，用 error 级别便于排查（ANE/E5RT 故障）。
             Log.app.error("OCR 预热失败: \(describe(error), privacy: .public)")
         }
     }
 
-    private static func makeRequest() -> VNRecognizeTextRequest {
+    private static func makeRequest(backend: Backend, revision: Int? = nil) throws -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
+        if let revision { request.revision = revision }
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        if backend == .cpu {
+            if #available(macOS 14.0, *) {
+                let stages = try request.supportedComputeStageDevices
+                guard !stages.isEmpty else { throw ConfigurationError.cpuUnavailable }
+                for (stage, devices) in stages {
+                    let cpu = devices.first { device in
+                        if case .cpu = device { return true }
+                        return false
+                    }
+                    guard let cpu else {
+                        throw ConfigurationError.cpuUnavailable
+                    }
+                    request.setComputeDevice(cpu, for: stage)
+                }
+            } else {
+                request.usesCPUOnly = true
+            }
+        }
         return request
     }
 }

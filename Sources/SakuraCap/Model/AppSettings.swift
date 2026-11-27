@@ -11,6 +11,18 @@ enum ScreenshotAnnotationMode: String, CaseIterable, Identifiable {
     var label: String { self == .window ? L("独立窗口") : L("原地标注") }
 }
 
+enum TTSProvider: String, CaseIterable, Identifiable {
+    case system, xunfei
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return L("系统语音")
+        case .xunfei: return L("讯飞在线")
+        }
+    }
+}
+
 /// 全部设置项，UserDefaults 持久化。更改即时生效并写盘。
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -68,6 +80,13 @@ final class AppSettings: ObservableObject {
         static let translateCustomAPIKeyObf = "translateCustomAPIKey.b64"
         static let translateSourceLang = "translateSourceLang"
         static let translateTargetLang = "translateTargetLang"
+        // 字幕配音（TTS）
+        static let ttsProvider = "ttsProvider"
+        static let ttsSystemVoice = "ttsSystemVoice"
+        static let ttsXunfeiAppID = "ttsXunfeiAppID"
+        static let ttsXunfeiAPISecretObf = "ttsXunfeiAPISecret.b64"
+        static let ttsXunfeiAPIKeyObf = "ttsXunfeiAPIKey.b64"
+        static let ttsXunfeiVoice = "ttsXunfeiVoice"
         // 图床
         static let imageHostProvider = "imageHostProvider"
         static let imageHostLinkFormat = "imageHostLinkFormat"
@@ -175,6 +194,14 @@ final class AppSettings: ObservableObject {
     @Published var translateSourceLang = TranslateLanguage.auto.rawValue { didSet { d.set(translateSourceLang, forKey: Keys.translateSourceLang) } }
     @Published var translateTargetLang = TranslateLanguage.zhHans.rawValue { didSet { d.set(translateTargetLang, forKey: Keys.translateTargetLang) } }
 
+    // 字幕配音（TTS）
+    @Published var ttsProvider: TTSProvider = .system { didSet { d.set(ttsProvider.rawValue, forKey: Keys.ttsProvider) } }
+    @Published var ttsSystemVoice = "" { didSet { d.set(ttsSystemVoice, forKey: Keys.ttsSystemVoice) } }
+    @Published var ttsXunfeiAppID = "" { didSet { d.set(ttsXunfeiAppID, forKey: Keys.ttsXunfeiAppID) } }
+    @Published var ttsXunfeiAPISecret = "" { didSet { storeObfuscated(ttsXunfeiAPISecret, key: Keys.ttsXunfeiAPISecretObf) } }
+    @Published var ttsXunfeiAPIKey = "" { didSet { storeObfuscated(ttsXunfeiAPIKey, key: Keys.ttsXunfeiAPIKeyObf) } }
+    @Published var ttsXunfeiVoice = XunfeiVoices.defaultVoiceID { didSet { d.set(ttsXunfeiVoice, forKey: Keys.ttsXunfeiVoice) } }
+
     // 图床（密钥与 Token 同 API Key 一样 base64 脱敏存 UserDefaults）
     @Published var imageHostProvider: ImageHostProvider = .s3 { didSet { d.set(imageHostProvider.rawValue, forKey: Keys.imageHostProvider) } }
     @Published var imageHostLinkFormat: ImageLinkFormat = .url { didSet { d.set(imageHostLinkFormat.rawValue, forKey: Keys.imageHostLinkFormat) } }
@@ -265,6 +292,13 @@ final class AppSettings: ObservableObject {
         translateCustomAPIKey = loadObfuscated(legacyKey: Keys.translateCustomAPIKey, obfKey: Keys.translateCustomAPIKeyObf)
         if let s = d.string(forKey: Keys.translateSourceLang) { translateSourceLang = s }
         if let s = d.string(forKey: Keys.translateTargetLang) { translateTargetLang = s }
+        // 字幕配音（TTS）
+        if let raw = d.string(forKey: Keys.ttsProvider), let p = TTSProvider(rawValue: raw) { ttsProvider = p }
+        ttsSystemVoice = d.string(forKey: Keys.ttsSystemVoice) ?? ""
+        ttsXunfeiAppID = d.string(forKey: Keys.ttsXunfeiAppID) ?? ""
+        ttsXunfeiAPISecret = loadObfuscated(legacyKey: "", obfKey: Keys.ttsXunfeiAPISecretObf)
+        ttsXunfeiAPIKey = loadObfuscated(legacyKey: "", obfKey: Keys.ttsXunfeiAPIKeyObf)
+        if let s = d.string(forKey: Keys.ttsXunfeiVoice), !s.isEmpty { ttsXunfeiVoice = s }
         // 图床
         if let raw = d.string(forKey: Keys.imageHostProvider), let p = ImageHostProvider(rawValue: raw) { imageHostProvider = p }
         if let raw = d.string(forKey: Keys.imageHostLinkFormat), let f = ImageLinkFormat(rawValue: raw) { imageHostLinkFormat = f }
@@ -371,6 +405,18 @@ final class AppSettings: ObservableObject {
     /// 当前服务商拉取到的模型列表
     var activeTranslateModels: [String] {
         translateProvider == .deepSeek ? translateModels : translateCustomModels
+    }
+
+    // MARK: - 字幕配音（TTS）
+
+    var isXunfeiTTSConfigured: Bool { xunfeiTTSConfig != nil }
+
+    var xunfeiTTSConfig: XunfeiTTSConfig? {
+        let appID = ttsXunfeiAppID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiSecret = ttsXunfeiAPISecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = ttsXunfeiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !appID.isEmpty, !apiSecret.isEmpty, !apiKey.isEmpty else { return nil }
+        return XunfeiTTSConfig(appID: appID, apiSecret: apiSecret, apiKey: apiKey)
     }
 
     // MARK: - 区域

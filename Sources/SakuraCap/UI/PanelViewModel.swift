@@ -47,7 +47,7 @@ final class PanelViewModel: ObservableObject {
                 if !granted {
                     AppSettings.shared.recordMicrophone = false
                 }
-                self?.objectWillChange.send()
+                self?.refreshPermissions()
             }
         }
     }

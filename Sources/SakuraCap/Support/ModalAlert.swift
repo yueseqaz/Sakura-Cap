@@ -34,17 +34,14 @@ func runModalAlert(_ alert: NSAlert, for owner: NSWindow? = nil) -> NSApplicatio
     return alert.runModal()
 }
 
-/// 文字识别引擎本身出错时给出可操作的提示。
-/// 典型场景：macOS 26/27 的 TextRecognition 走 ANE（E5RT），系统运行库异常时
-/// 所有 `.accurate` 识别都会失败，日志里是 `TextRecognition.CRImageReaderError`，
-/// 重启应用或电脑后恢复。
+/// 独立进程和备用识别路径均失败时保留错误码，便于排查。
 @MainActor
 func showOCRFailureAlert(_ error: Error, for owner: NSWindow? = nil) {
     let ns = error as NSError
     let alert = NSAlert()
     alert.messageText = L("文字识别暂时不可用")
     alert.informativeText = String(
-        format: L("系统文字识别服务异常（%@ %ld）。\n请重启 Sakura-Cap；如果仍失败，重启电脑后通常可以恢复。"),
+        format: L("系统文字识别失败（%@ %ld）。应用已自动切换识别方式并重试。\n如果持续失败，请在「预览」中打开图片，用实况文本尝试选中文字，并反馈此错误码。"),
         ns.domain, ns.code
     )
     alert.addButton(withTitle: L("好"))

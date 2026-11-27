@@ -9,7 +9,7 @@ cp "$BIN_DIR/libSakuraWebP.a" "$TEMP_DIR/libSakuraWebP.a"
 sources=()
 while IFS= read -r source; do
     sources+=("$source")
-done < <(find Sources/SakuraCap -name '*.swift' ! -name main.swift | sort)
+done < <(find Sources/SakuraCapCore Sources/SakuraCap -name '*.swift' ! -name main.swift | sort)
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
     -framework SwiftUI -I ThirdParty/libwebp/include \
     "${sources[@]}" Scripts/verify_inline_screenshot.swift \

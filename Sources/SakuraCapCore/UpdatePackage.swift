@@ -1,14 +1,14 @@
 import Foundation
 
 /// Shared package selection and extraction, independent of the update UI.
-enum UpdatePackage {
-    static func preferredAsset(in assets: [[String: Any]], version: String) -> [String: Any]? {
+public enum UpdatePackage {
+    public static func preferredAsset(in assets: [[String: Any]], version: String) -> [String: Any]? {
         assets.first {
             $0["name"] as? String == "Sakura-Cap-\(version).dmg"
         }
     }
 
-    static func caskRelease(_ text: String) -> (version: String, url: URL, digest: String)? {
+    public static func caskRelease(_ text: String) -> (version: String, url: URL, digest: String)? {
         func quoted(_ key: String) -> String? {
             for rawLine in text.split(separator: "\n") {
                 let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -32,7 +32,7 @@ enum UpdatePackage {
         return (version, url, "sha256:\(hash)")
     }
 
-    static func stage(archive: URL, work: URL, destination: URL, version: String) throws {
+    public static func stage(archive: URL, work: URL, destination: URL, version: String) throws {
         guard archive.pathExtension.lowercased() == "dmg" else {
             throw PackageError.invalidPackage
         }

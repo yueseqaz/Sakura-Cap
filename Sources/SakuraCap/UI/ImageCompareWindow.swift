@@ -11,6 +11,9 @@ final class ImageCompareToolController: NSObject {
     private var window: NSWindow?
     private var leftPane: ImageComparePane?
     private var rightPane: ImageComparePane?
+    private var splitView: EvenSplitView?
+    private var swapButton: NSButton?
+    private var clearButton: NSButton?
     private var hintLabel: NSTextField?
     private var resizeObserver: NSObjectProtocol?
 
@@ -46,8 +49,13 @@ final class ImageCompareToolController: NSObject {
         chooseRight.action = #selector(ImageComparePane.chooseTapped)
         let swap = NSButton(title: L("交换"), target: self, action: #selector(swapTapped))
         swap.bezelStyle = .rounded
+        swapButton = swap
         let clear = NSButton(title: L("清空"), target: self, action: #selector(clearTapped))
         clear.bezelStyle = .rounded
+        clearButton = clear
+        let even = NSButton(title: L("平分"), target: self, action: #selector(evenTapped))
+        even.bezelStyle = .rounded
+        even.toolTip = L("恢复左右 50/50 对比比例")
 
         let hint = NSTextField(labelWithString: L("拖入图片或点击下方按钮，两张图完整显示、保持宽高比"))
         hint.font = .systemFont(ofSize: 12)
@@ -59,7 +67,7 @@ final class ImageCompareToolController: NSObject {
         let bar = NSVisualEffectView()
         bar.material = .windowBackground
         bar.blendingMode = .withinWindow
-        let stack = NSStackView(views: [chooseLeft, chooseRight, swap, clear, hint])
+        let stack = NSStackView(views: [chooseLeft, chooseRight, swap, clear, even, hint])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -70,6 +78,7 @@ final class ImageCompareToolController: NSObject {
         split.dividerStyle = .thin
         split.addArrangedSubview(left)
         split.addArrangedSubview(right)
+        splitView = split
 
         let container = NSView()
         split.translatesAutoresizingMaskIntoConstraints = false
@@ -102,14 +111,23 @@ final class ImageCompareToolController: NSObject {
             MainActor.assumeIsolated { split?.evenOut() }
         }
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
+        refreshHint()
     }
 
     private func refreshHint() {
+        let hasAny = leftPane?.image != nil || rightPane?.image != nil
+        swapButton?.isEnabled = hasAny
+        clearButton?.isEnabled = hasAny
         guard let hintLabel else { return }
         let left = leftPane?.imageDescription() ?? L("未选择")
         let right = rightPane?.imageDescription() ?? L("未选择")
         hintLabel.stringValue = String(format: L("左：%@　右：%@　·　完整显示，保持宽高比"), left, right)
+    }
+
+    @objc private func evenTapped() {
+        splitView?.keepEven = true
+        splitView?.evenOut()
     }
 
     @objc private func swapTapped() {
@@ -136,6 +154,7 @@ final class ImageCompareToolController: NSObject {
 final class ImageComparePane: NSView {
     private(set) var image: CGImage?
     var onImageChange: (() -> Void)?
+    private var isDragTargeted = false { didSet { needsDisplay = true } }
 
     init() {
         super.init(frame: .zero)
@@ -160,7 +179,17 @@ final class ImageComparePane: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         bounds.fill()
-        guard let image else {
+        if let image {
+            // 完整显示：按宽高比缩放到刚好放满可视区域；小图不放大，保持锐利
+            let imageWidth = CGFloat(image.width), imageHeight = CGFloat(image.height)
+            if imageWidth > 0, imageHeight > 0, bounds.width > 0, bounds.height > 0 {
+                let scale = min(bounds.width / imageWidth, bounds.height / imageHeight, 1)
+                let width = imageWidth * scale, height = imageHeight * scale
+                let rect = NSRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
+                                  width: width, height: height)
+                NSImage(cgImage: image, size: rect.size).draw(in: rect)
+            }
+        } else {
             let text = L("拖入图片，或点击下方「选择」按钮")
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13),
@@ -170,30 +199,40 @@ final class ImageComparePane: NSView {
             (text as NSString).draw(
                 at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
                 withAttributes: attributes)
-            return
         }
-        // 完整显示：按宽高比缩放到刚好放满可视区域；小图不放大，保持锐利
-        let imageWidth = CGFloat(image.width), imageHeight = CGFloat(image.height)
-        guard imageWidth > 0, imageHeight > 0, bounds.width > 0, bounds.height > 0 else { return }
-        let scale = min(bounds.width / imageWidth, bounds.height / imageHeight, 1)
-        let width = imageWidth * scale, height = imageHeight * scale
-        let rect = NSRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2,
-                          width: width, height: height)
-        NSImage(cgImage: image, size: rect.size).draw(in: rect)
+        if isDragTargeted {
+            SettingsAppearance.accent.withAlphaComponent(0.08).setFill()
+            bounds.fill()
+            SettingsAppearance.accent.setStroke()
+            let path = NSBezierPath(rect: bounds.insetBy(dx: 3, dy: 3))
+            path.lineWidth = 2
+            path.stroke()
+        }
     }
 
     // MARK: 拖放
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            ? .copy : []
+        let accepts = sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        isDragTargeted = accepts
+        return accepts ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        isDragTargeted = false
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDragTargeted = false
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                                options: [.urlReadingFileURLsOnly: true]) as? [URL],
               let url = urls.first,
               let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            Toast.showError(title: L("无法读取图片"), detail: nil)
             return false
         }
         setImage(image)
@@ -205,9 +244,18 @@ final class ImageComparePane: NSView {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.message = L("选择要对比的图片")
-        guard panel.runModal() == .OK, let url = panel.url,
-              let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        setImage(image)
+        let applyURL: (URL?) -> Void = { [weak self] url in
+            guard let url,
+                  let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+            self?.setImage(image)
+        }
+        if let window {
+            panel.beginSheetModal(for: window) { response in
+                if response == .OK { applyURL(panel.url) }
+            }
+        } else if panel.runModal() == .OK {
+            applyURL(panel.url)
+        }
     }
 }
 

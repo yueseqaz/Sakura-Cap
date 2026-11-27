@@ -14,6 +14,7 @@ final class KeyDisplay: ObservableObject {
     private let monitor = KeyboardMonitor()
     private var window: KeyDisplayWindow?
     private var fadeTimer: Timer?
+    private var fadeGeneration: UInt64 = 0
     private var capturing = false
     private var settingsCancellable: AnyCancellable?
 
@@ -54,9 +55,12 @@ final class KeyDisplay: ObservableObject {
     func stop() {
         monitor.stop()
         isMonitoring = false
+        fadeGeneration &+= 1
         fadeTimer?.invalidate()
         fadeTimer = nil
-        window?.orderOut(nil)
+        if let window {
+            Motion.fadeOutWindow(window, duration: 0.12)
+        }
     }
 
     func beginCapture() {
@@ -66,10 +70,13 @@ final class KeyDisplay: ObservableObject {
 
     func endCapture() {
         capturing = false
+        fadeGeneration &+= 1
         fadeTimer?.invalidate()
         fadeTimer = nil
-        window?.orderOut(nil)
-        window = nil
+        if let window {
+            self.window = nil
+            Motion.fadeOutWindow(window, duration: 0.12, close: true)
+        }
     }
 
     private func handle(_ label: String) {
@@ -79,29 +86,50 @@ final class KeyDisplay: ObservableObject {
 
     private func show(_ label: String) {
         guard let rect = Self.targetRect() else { return }
-        let size = KeyDisplayView.size(for: label)
+        fadeGeneration &+= 1
+        let rawSize = KeyDisplayView.size(for: label)
+        let inset: CGFloat = 24
+        let maxW = max(120, rect.width - inset * 2)
+        let size = NSSize(width: min(rawSize.width, maxW), height: rawSize.height)
         let window = self.window ?? KeyDisplayWindow(size: size)
         self.window = window
-        let inset: CGFloat = 24
-        window.setFrame(NSRect(x: rect.minX + inset, y: rect.minY + inset,
-                               width: size.width, height: size.height), display: true)
+        let wasVisible = window.isVisible && window.alphaValue > 0.05
+        let targetFrame = NSRect(x: rect.minX + inset, y: rect.minY + inset,
+                                 width: size.width, height: size.height)
         window.update(label: label)
-        window.alphaValue = 1
-        window.orderFrontRegardless()
+        if !wasVisible {
+            window.setFrame(targetFrame, display: true)
+            Motion.fadeInWindow(window, finalOrigin: targetFrame.origin, duration: 0.10)
+        } else {
+            Motion.setFrame(window, to: targetFrame, display: true, animate: true, duration: 0.08)
+            window.alphaValue = 1
+            window.orderFrontRegardless()
+        }
         fadeTimer?.invalidate()
+        let activeGen = fadeGeneration
         fadeTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.fadeOut() }
+            Task { @MainActor in
+                guard let self, self.fadeGeneration == activeGen else { return }
+                self.fadeOut(generation: activeGen)
+            }
         }
     }
 
-    private func fadeOut() {
-        guard let window else { return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.3
-            window.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            Task { @MainActor in self?.window?.orderOut(nil) }
+    private func fadeOut(generation: UInt64) {
+        guard let window, generation == fadeGeneration else { return }
+        guard !Motion.reduceMotion else {
+            window.orderOut(nil)
+            return
         }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.28
+            window.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.fadeGeneration == generation else { return }
+                self.window?.orderOut(nil)
+            }
+        })
     }
 
     /// 目标区域：全屏模式取所录屏幕；区域模式取选区内。按键窗口落在其左下角。

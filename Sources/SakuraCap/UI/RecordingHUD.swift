@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import Combine
 
-/// 录制中的悬浮控制条：计时 / 暂停继续 / 停止。
-/// 窗口 sharingType = .none，因此永远不会出现在录像画面里；每次显示时按目标屏幕定位。
+/// 录制中的悬浮控制条：计时 / 暂停继续 / 停止 / 保存中。
+/// 窗口 sharingType = .none，因此永远不会出现在录像画面里；每次显示时按目标屏幕定位并记忆用户拖动位置。
 @MainActor
 final class RecordingHUDController {
     private let controller: RecordingController
@@ -11,6 +11,9 @@ final class RecordingHUDController {
     private var hosting: NSHostingView<RecordingHUDView>?
     private var cancellables = Set<AnyCancellable>()
     private var screenObserver: NSObjectProtocol?
+    private var moveObserver: NSObjectProtocol?
+    private var userMoved = false
+    private var isProgrammaticMove = false
 
     init(controller: RecordingController) {
         self.controller = controller
@@ -23,19 +26,21 @@ final class RecordingHUDController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window, window.isVisible else { return }
-                self.positionBottomCenter(window)
+                self.userMoved = false
+                self.positionBottomCenter(window, animate: false)
             }
         }
     }
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
     }
 
-    /// 待开始 / 准备 / 倒计时 / 录制期间都显示
+    /// 待开始 / 准备 / 倒计时 / 录制 / 保存收尾期间都保持在场
     func sync() {
         switch controller.state {
-        case .ready, .preparing, .countdown, .recording:
+        case .ready, .preparing, .countdown, .recording, .finalizing:
             show()
         default:
             hide()
@@ -43,34 +48,61 @@ final class RecordingHUDController {
     }
 
     private func show() {
+        let isNew = window == nil
         let window = window ?? makeWindow()
         self.window = window
-        positionBottomCenter(window)
-        window.orderFrontRegardless()
-        // SwiftUI 布局完成后用真实宽度重新居中。
-        DispatchQueue.main.async { [weak self] in self?.resizeToFit() }
+        let wasVisible = window.isVisible && window.alphaValue > 0.05
+
+        // 先在显示前按当前 SwiftUI 状态测算真实尺寸，避免首帧 226pt 跳变
+        hosting?.layoutSubtreeIfNeeded()
+        if let size = hosting?.fittingSize, size.width > 1, size.height > 1 {
+            let targetFrame = anchoredFrame(for: size, in: window)
+            if !wasVisible || isNew {
+                setFrameProgrammatically(window, frame: targetFrame, animate: false)
+                Motion.fadeInWindow(window,
+                                    finalOrigin: targetFrame.origin,
+                                    slideY: Motion.reduceMotion ? 0 : -8,
+                                    duration: Motion.fast)
+            } else {
+                setFrameProgrammatically(window, frame: targetFrame, animate: true)
+            }
+        } else if !wasVisible {
+            positionBottomCenter(window, animate: false)
+            Motion.fadeInWindow(window,
+                                finalOrigin: window.frame.origin,
+                                slideY: Motion.reduceMotion ? 0 : -8,
+                                duration: Motion.fast)
+        }
+
+        // 等下一轮 runloop 再复测一次，吸收动态文本切换（如 ready ↔ recording）
+        DispatchQueue.main.async { [weak self] in self?.resizeToFit(animate: wasVisible) }
     }
 
-    private func resizeToFit() {
-        guard let window, let hosting else { return }
+    private func resizeToFit(animate: Bool = true) {
+        guard let window, let hosting, controller.state != .idle else { return }
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
         guard size.width > 1, size.height > 1 else { return }
-        if abs(window.frame.width - size.width) > 0.5 || abs(window.frame.height - size.height) > 0.5 {
-            window.setContentSize(size)
-        }
-        positionBottomCenter(window)
+        let targetFrame = anchoredFrame(for: size, in: window)
+        guard abs(window.frame.width - targetFrame.width) > 0.5
+            || abs(window.frame.height - targetFrame.height) > 0.5
+            || abs(window.frame.minX - targetFrame.minX) > 0.5
+            || abs(window.frame.minY - targetFrame.minY) > 0.5 else { return }
+        setFrameProgrammatically(window, frame: targetFrame, animate: animate)
     }
 
     private func hide() {
-        window?.orderOut(nil)
+        userMoved = false
+        guard let window, window.isVisible else { return }
+        Motion.fadeOutWindow(window, slideY: Motion.reduceMotion ? 0 : -6, duration: Motion.fast)
     }
 
     private func makeWindow() -> NSWindow {
         let hosting = NSHostingView(rootView: RecordingHUDView(controller: controller))
         self.hosting = hosting
-        let size = NSSize(width: 226, height: 44)
-        let window = HUDPanel(contentRect: NSRect(origin: .zero, size: size),
+        hosting.layoutSubtreeIfNeeded()
+        let initialSize = hosting.fittingSize.width > 1 ? hosting.fittingSize : NSSize(width: 280, height: 44)
+        let window = HUDPanel(contentRect: NSRect(origin: .zero, size: initialSize),
                               styleMask: [.borderless, .nonactivatingPanel],
                               backing: .buffered, defer: false)
         window.isFloatingPanel = true
@@ -84,11 +116,26 @@ final class RecordingHUDController {
         window.sharingType = .none // 控制条绝不进入录制
         window.isMovableByWindowBackground = true
         window.contentView = hosting
-        window.setContentSize(size)
+        window.setContentSize(initialSize)
+
+        moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isProgrammaticMove else { return }
+                self.userMoved = true
+            }
+        }
         return window
     }
 
-    private func targetScreen() -> NSScreen? {
+    private func targetScreen(for window: NSWindow? = nil) -> NSScreen? {
+        if userMoved, let window {
+            let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
+                return screen
+            }
+        }
         let settings = AppSettings.shared
         let displayID = settings.captureMode == .region
             ? settings.lastRegion?.displayID : settings.selectedDisplayID
@@ -99,11 +146,25 @@ final class RecordingHUDController {
             ?? NSScreen.main ?? NSScreen.screens.first
     }
 
-    private func positionBottomCenter(_ window: NSWindow) {
-        guard let screen = targetScreen() else { return }
-        let visible = screen.visibleFrame
-        window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2,
-                                      y: visible.minY + 24))
+    private func anchoredFrame(for size: NSSize, in window: NSWindow) -> NSRect {
+        let visible = (targetScreen(for: window) ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let desiredMidX = userMoved ? window.frame.midX : visible.midX
+        let desiredMinY = userMoved ? window.frame.minY : visible.minY + 24
+        let clampedX = min(max(visible.minX + 8, desiredMidX - size.width / 2), visible.maxX - size.width - 8)
+        let clampedY = min(max(visible.minY + 8, desiredMinY), visible.maxY - size.height - 8)
+        return NSRect(x: clampedX, y: clampedY, width: size.width, height: size.height)
+    }
+
+    private func positionBottomCenter(_ window: NSWindow, animate: Bool) {
+        let frame = anchoredFrame(for: window.frame.size, in: window)
+        setFrameProgrammatically(window, frame: frame, animate: animate)
+    }
+
+    private func setFrameProgrammatically(_ window: NSWindow, frame: NSRect, animate: Bool) {
+        isProgrammaticMove = true
+        Motion.setFrame(window, to: frame, display: true, animate: animate, duration: Motion.fast)
+        isProgrammaticMove = false
     }
 }
 
@@ -115,6 +176,7 @@ private final class HUDPanel: NSPanel {
 private struct RecordingHUDView: View {
     @ObservedObject var controller: RecordingController
     @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -123,7 +185,7 @@ private struct RecordingHUDView: View {
                 .help(L("拖动移动"))
             switch controller.state {
             case .ready:
-                Circle().fill(Color.secondary.opacity(0.55)).frame(width: 8, height: 8)
+                Circle().fill(Color.secondary.opacity(0.65)).frame(width: 8, height: 8)
                 Text(L("准备就绪")).font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 4)
                 inputToggles
@@ -136,7 +198,7 @@ private struct RecordingHUDView: View {
                         .background(Circle().fill(SettingsAppearance.color(SettingsAppearance.focus)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HUDIconButtonStyle(circular: true))
                 .help(L("开始录制"))
                 cancelButton({ controller.cancelArmed() }, help: L("取消"))
             case .preparing, .countdown:
@@ -145,6 +207,9 @@ private struct RecordingHUDView: View {
                     .font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 4)
                 cancelButton({ controller.stop() }, help: L("取消"))
+            case .finalizing:
+                ProgressView().controlSize(.small)
+                Text(L("正在保存…")).font(.system(size: 13, weight: .medium))
             default:
                 recordingContent
             }
@@ -153,7 +218,8 @@ private struct RecordingHUDView: View {
         .frame(height: 44)
         .fixedSize()
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.black.opacity(0.12), lineWidth: 0.5))
+        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .animation(Motion.snappy(reduceMotion), value: controller.state)
     }
 
     private var resolutionPicker: some View {
@@ -175,69 +241,113 @@ private struct RecordingHUDView: View {
 
     /// 每次录屏需求不同：在 HUD 上直接开关麦克风 / 系统声音 / 摄像头
     private var inputToggles: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             InputMenuButton(
                 symbol: "mic.fill",
                 isOn: settings.recordMicrophone,
                 toggleTitle: settings.recordMicrophone ? L("关闭麦克风") : L("开启麦克风"),
                 onToggle: micToggle,
-                deviceNames: CaptureDevices.microphones().map { $0.localizedName },
+                selectedDeviceID: settings.microphoneDeviceID,
+                devices: CaptureDevices.microphones().map { ($0.uniqueID, $0.localizedName) },
                 onSelect: selectMicrophone
             )
             .frame(width: 24, height: 24)
             .help(L("麦克风"))
             inputToggle("speaker.wave.2.fill", on: settings.recordSystemAudio, help: L("系统声音")) {
-                settings.recordSystemAudio.toggle()
+                withAnimation(Motion.quick(reduceMotion)) {
+                    settings.recordSystemAudio.toggle()
+                }
             }
             InputMenuButton(
                 symbol: "video.fill",
                 isOn: settings.cameraPiPEnabled,
                 toggleTitle: settings.cameraPiPEnabled ? L("关闭摄像头") : L("开启摄像头"),
                 onToggle: cameraToggle,
-                deviceNames: CameraPiP.shared.devices.map { $0.localizedName },
+                selectedDeviceID: settings.cameraPiPDeviceID,
+                devices: CameraPiP.shared.devices.map { ($0.uniqueID, $0.localizedName) },
                 onSelect: selectCamera
             )
             .frame(width: 24, height: 24)
             .help(L("摄像头画中画"))
             inputToggle("cursorarrow.click", on: settings.clickIndicatorEnabled, help: L("鼠标点击标记")) {
-                settings.clickIndicatorEnabled.toggle()
+                withAnimation(Motion.quick(reduceMotion)) {
+                    settings.clickIndicatorEnabled.toggle()
+                }
             }
             inputToggle("keyboard", on: settings.keyDisplayEnabled, help: L("键盘按键显示")) {
-                settings.keyDisplayEnabled.toggle()
+                withAnimation(Motion.quick(reduceMotion)) {
+                    settings.keyDisplayEnabled.toggle()
+                }
             }
         }
     }
 
     private func micToggle() {
-        settings.recordMicrophone.toggle()
+        let next = !settings.recordMicrophone
+        if next && PermissionCenter.microphoneDenied {
+            settings.recordMicrophone = false
+            Toast.show(title: L("麦克风权限被拒绝"),
+                       detail: L("录制可以继续，但不会包含麦克风声音。"),
+                       actionTitle: L("打开设置")) {
+                PermissionCenter.openMicrophoneSettings()
+            }
+            return
+        }
+        withAnimation(Motion.quick(reduceMotion)) {
+            settings.recordMicrophone = next
+        }
         if settings.recordMicrophone { requestMicrophone() }
     }
 
-    private func selectMicrophone(_ index: Int) {
-        let devices = CaptureDevices.microphones()
-        if index < 0 {
-            settings.microphoneDeviceID = ""
-        } else if devices.indices.contains(index) {
-            settings.microphoneDeviceID = devices[index].uniqueID
-            if !settings.recordMicrophone {
-                settings.recordMicrophone = true
-                requestMicrophone()
+    private func selectMicrophone(_ id: String) {
+        if PermissionCenter.microphoneDenied {
+            settings.recordMicrophone = false
+            Toast.show(title: L("麦克风权限被拒绝"),
+                       detail: L("录制可以继续，但不会包含麦克风声音。"),
+                       actionTitle: L("打开设置")) {
+                PermissionCenter.openMicrophoneSettings()
             }
+            return
+        }
+        settings.microphoneDeviceID = id
+        if !settings.recordMicrophone {
+            settings.recordMicrophone = true
+            requestMicrophone()
         }
     }
 
     private func cameraToggle() {
-        settings.cameraPiPEnabled.toggle()
+        let next = !settings.cameraPiPEnabled
+        let cameraAccess = PermissionCenter.cameraAccess
+        if next && (cameraAccess == .denied || cameraAccess == .restricted) {
+            settings.cameraPiPEnabled = false
+            CameraPiP.shared.setEnabled(false)
+            Toast.show(title: L("需要摄像头权限"),
+                       detail: L("请在系统设置中允许摄像头访问"),
+                       actionTitle: L("打开设置")) {
+                PermissionCenter.openCameraSettings()
+            }
+            return
+        }
+        withAnimation(Motion.quick(reduceMotion)) {
+            settings.cameraPiPEnabled = next
+        }
         CameraPiP.shared.setEnabled(settings.cameraPiPEnabled)
     }
 
-    private func selectCamera(_ index: Int) {
-        let devices = CameraPiP.shared.devices
-        if index < 0 {
-            settings.cameraPiPDeviceID = ""
-        } else if devices.indices.contains(index) {
-            settings.cameraPiPDeviceID = devices[index].uniqueID
+    private func selectCamera(_ id: String) {
+        let cameraAccess = PermissionCenter.cameraAccess
+        if cameraAccess == .denied || cameraAccess == .restricted {
+            settings.cameraPiPEnabled = false
+            CameraPiP.shared.setEnabled(false)
+            Toast.show(title: L("需要摄像头权限"),
+                       detail: L("请在系统设置中允许摄像头访问"),
+                       actionTitle: L("打开设置")) {
+                PermissionCenter.openCameraSettings()
+            }
+            return
         }
+        settings.cameraPiPDeviceID = id
         if !settings.cameraPiPEnabled {
             settings.cameraPiPEnabled = true
             CameraPiP.shared.setEnabled(true)
@@ -252,9 +362,9 @@ private struct RecordingHUDView: View {
                 .foregroundStyle(on ? Color.accentColor : Color.primary)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(on ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.10)))
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(help)
     }
 
@@ -271,13 +381,15 @@ private struct RecordingHUDView: View {
     private var recordingContent: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(Color.red)
+                .fill(controller.isPaused ? Color.orange : Color.red)
                 .frame(width: 8, height: 8)
-                .opacity(controller.isPaused ? 0.35 : 1)
+                .hudPulse(active: !controller.isPaused)
+                .opacity(controller.isPaused ? 0.65 : 1)
             Text(StatusItemController.mmss(controller.elapsed))
                 .font(.system(size: 14, weight: .semibold))
                 .monospacedDigit()
-                .frame(width: 50, alignment: .leading)
+                .contentTransition(.numericText())
+                .frame(minWidth: 50, alignment: .leading)
         }
 
         Rectangle()
@@ -289,9 +401,10 @@ private struct RecordingHUDView: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.primary)
                 .frame(width: 26, height: 26)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
+                .symbolReplaceTransition(reduceMotion: reduceMotion)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(controller.isPaused ? L("继续录制") : L("暂停录制"))
 
         Button(action: { controller.stop() }) {
@@ -302,7 +415,7 @@ private struct RecordingHUDView: View {
                 .background(Circle().fill(Color.red))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(L("停止录制"))
     }
 
@@ -313,9 +426,9 @@ private struct RecordingHUDView: View {
                 .foregroundStyle(.primary)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(Color.primary.opacity(0.10)))
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(help)
     }
 }
@@ -327,12 +440,18 @@ struct WindowDragHandle: NSViewRepresentable {
 }
 
 final class DragHandleView: NSView {
+    private var dragging = false
+
     override func mouseDown(with event: NSEvent) {
+        dragging = true
+        NSCursor.closedHand.set()
         window?.performDrag(with: event)
+        dragging = false
+        window?.invalidateCursorRects(for: self)
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
+        addCursorRect(bounds, cursor: dragging ? .closedHand : .openHand)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -349,19 +468,25 @@ final class DragHandleView: NSView {
     }
 }
 
-/// HUD 里的输入设备按钮：用 AppKit 按钮（contentTintColor 可靠着色）+ 点击弹出 NSMenu 选设备
+/// HUD 里的输入设备按钮：带悬停底纹、开关圆底高亮 + 菜单选中标记
 struct InputMenuButton: NSViewRepresentable {
     let symbol: String
     let isOn: Bool
     let toggleTitle: String
     let onToggle: () -> Void
-    let deviceNames: [String]
-    let onSelect: (Int) -> Void
+    let selectedDeviceID: String
+    let devices: [(id: String, name: String)]
+    let onSelect: (String) -> Void
 
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton()
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
+    func makeNSView(context: Context) -> HoverIconButton {
+        let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+        button.cornerRadius = 12
+        button.showsActiveBorder = false
+        button.hoverFillColor = NSColor.labelColor.withAlphaComponent(0.14)
+        button.pressFillColor = NSColor.labelColor.withAlphaComponent(0.24)
+        button.activeFillColor = NSColor.controlAccentColor.withAlphaComponent(0.18)
+        button.activeTintColor = .controlAccentColor
+        button.inactiveTintColor = .labelColor
         button.imagePosition = .imageOnly
         button.target = context.coordinator
         button.action = #selector(Coordinator.tapped)
@@ -369,19 +494,19 @@ struct InputMenuButton: NSViewRepresentable {
         return button
     }
 
-    func updateNSView(_ button: NSButton, context: Context) {
+    func updateNSView(_ button: HoverIconButton, context: Context) {
         context.coordinator.parent = self
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toggleTitle)?
             .withSymbolConfiguration(config)
-        button.contentTintColor = isOn ? .controlAccentColor : .labelColor
+        button.isActiveState = isOn
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject {
         var parent: InputMenuButton
-        weak var button: NSButton?
+        weak var button: HoverIconButton?
         init(_ parent: InputMenuButton) { self.parent = parent }
 
         @objc func tapped() {
@@ -392,11 +517,13 @@ struct InputMenuButton: NSViewRepresentable {
             menu.addItem(.separator())
             let defaultItem = NSMenuItem(title: L("系统默认设备"), action: #selector(selectDefault), keyEquivalent: "")
             defaultItem.target = self
+            defaultItem.state = parent.selectedDeviceID.isEmpty ? .on : .off
             menu.addItem(defaultItem)
-            for (index, name) in parent.deviceNames.enumerated() {
-                let item = NSMenuItem(title: name, action: #selector(selectDevice(_:)), keyEquivalent: "")
+            for device in parent.devices {
+                let item = NSMenuItem(title: device.name, action: #selector(selectDevice(_:)), keyEquivalent: "")
                 item.target = self
-                item.tag = index
+                item.representedObject = device.id
+                item.state = parent.selectedDeviceID == device.id ? .on : .off
                 menu.addItem(item)
             }
             if let button {
@@ -405,7 +532,9 @@ struct InputMenuButton: NSViewRepresentable {
         }
 
         @objc func toggleAction() { parent.onToggle() }
-        @objc func selectDefault() { parent.onSelect(-1) }
-        @objc func selectDevice(_ sender: NSMenuItem) { parent.onSelect(sender.tag) }
+        @objc func selectDefault() { parent.onSelect("") }
+        @objc func selectDevice(_ sender: NSMenuItem) {
+            if let id = sender.representedObject as? String { parent.onSelect(id) }
+        }
     }
 }

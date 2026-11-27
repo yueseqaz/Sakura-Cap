@@ -19,6 +19,7 @@ final class AnnotationEditorActions: NSObject {
     private(set) var isBarcodeBusy = false
     private(set) var isTranslationBusy = false
     private(set) var isUploadBusy = false
+    private(set) var isAskAIBusy = false
 
     init(canvas: AnnotationCanvas, suggestedName: String,
          renderImage: @escaping () -> CGImage?, onClose: @escaping () -> Void) {
@@ -92,16 +93,29 @@ final class AnnotationEditorActions: NSObject {
 
     /// 先 OCR 整图，识别出的文字带进 AI 聊天窗口（适配不支持图片的模型）
     @objc func askAIWithOCR() {
-        guard let cg = renderImage() else { return }
+        guard !isAskAIBusy, let cg = renderImage() else { return }
+        isAskAIBusy = true
+        onChange?()
+        Toast.showLoading(title: L("正在识别文字…"))
         Task { @MainActor in
+            defer {
+                isAskAIBusy = false
+                onChange?()
+            }
             let result = await OCR.recognize(cg)
-            guard isValid() else { return }
+            guard isValid() else {
+                Toast.dismiss()
+                return
+            }
             switch result {
             case .text(let text):
+                Toast.dismiss()
                 preparePresentation()
                 AIChatPresenter.shared.openWithText(text)
-            case .empty: notify(L("未识别到文字"), nil)
-            case .failed(let error): notify(L("识别失败"), error.localizedDescription)
+            case .empty:
+                notify(L("未识别到文字"), nil)
+            case .failed(let error):
+                Toast.showError(title: L("识别失败"), detail: error.localizedDescription)
             }
         }
     }
@@ -146,26 +160,28 @@ final class AnnotationEditorActions: NSObject {
         guard !isOCRBusy else { return }
         isOCRBusy = true
         onChange?()
+        Toast.showLoading(title: L("正在识别文字…"), level: toastLevel)
         Task { @MainActor in
             defer {
                 isOCRBusy = false
                 onChange?()
             }
             let result = await OCR.recognize(image)
-            guard isValid() else { return }
+            guard isValid() else {
+                Toast.dismiss()
+                return
+            }
             switch result {
             case .empty:
-                let alert = NSAlert()
-                alert.messageText = L("未识别到文字")
-                alert.addButton(withTitle: L("好"))
-                showAlert(alert)
+                Toast.show(title: L("未识别到文字"), detail: nil, level: toastLevel)
             case .failed(let error):
+                Toast.dismiss()
                 showFailure(error)
             case .text(let text):
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 let preview = text.count > 15 ? String(text.prefix(15)) + "…" : text
-                notify(L("识别成功，已复制到剪贴板"), preview)
+                Toast.showSuccess(title: L("识别成功，已复制到剪贴板"), detail: preview, level: toastLevel)
             }
         }
     }
@@ -174,23 +190,30 @@ final class AnnotationEditorActions: NSObject {
         guard !isBarcodeBusy else { return }
         isBarcodeBusy = true
         onChange?()
+        Toast.showLoading(title: L("正在识别二维码…"), level: toastLevel)
         Task { @MainActor in
             defer {
                 isBarcodeBusy = false
                 onChange?()
             }
             let codes = await Barcode.detect(image)
-            guard isValid() else { return }
+            guard isValid() else {
+                Toast.dismiss()
+                return
+            }
             guard !codes.isEmpty else {
-                let alert = NSAlert()
-                alert.messageText = L("未识别到二维码或条形码")
-                alert.addButton(withTitle: L("好"))
-                showAlert(alert)
+                Toast.show(title: L("未识别到二维码或条形码"), detail: nil, level: toastLevel)
                 return
             }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(codes.joined(separator: "\n"), forType: .string)
-            notify(L("识别成功，已复制到剪贴板"), codes[0])
+            if let link = codes.compactMap({ ScreenshotController.webURL(from: $0) }).first {
+                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: codes[0], actionTitle: L("打开"), style: .success) {
+                    NSWorkspace.shared.open(link)
+                }
+            } else {
+                Toast.showSuccess(title: L("识别成功，已复制到剪贴板"), detail: codes[0], level: toastLevel)
+            }
         }
     }
 
@@ -198,24 +221,27 @@ final class AnnotationEditorActions: NSObject {
         guard !isTranslationBusy else { return }
         isTranslationBusy = true
         onChange?()
+        Toast.showLoading(title: L("正在识别文字…"), level: toastLevel)
         Task { @MainActor in
             defer {
                 isTranslationBusy = false
                 onChange?()
             }
             let result = await OCR.recognize(image)
-            guard isValid() else { return }
+            guard isValid() else {
+                Toast.dismiss()
+                return
+            }
             switch result {
             case .empty:
-                let alert = NSAlert()
-                alert.messageText = L("未识别到文字")
-                alert.addButton(withTitle: L("好"))
-                showAlert(alert)
+                Toast.show(title: L("未识别到文字"), detail: nil, level: toastLevel)
                 return
             case .failed(let error):
+                Toast.dismiss()
                 showFailure(error)
                 return
             case .text(let original):
+                Toast.dismiss()
                 preparePresentation()
                 let model = TranslationPresenter.shared.present(original: original)
                 model.isLoading = true
@@ -229,6 +255,11 @@ final class AnnotationEditorActions: NSObject {
         }
     }
 
+    private var toastLevel: NSWindow.Level? {
+        guard let window = canvas.window, window.level > .normal else { return nil }
+        return NSWindow.Level(rawValue: window.level.rawValue + 3)
+    }
+
     /// 上传整图（含标注）到图床，成功后按设置格式复制链接
     @objc func uploadTapped() {
         guard !isUploadBusy else { return }
@@ -240,7 +271,7 @@ final class AnnotationEditorActions: NSObject {
               let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
         isUploadBusy = true
         onChange?()
-        notify(L("正在上传图床…"), nil)
+        Toast.showLoading(title: L("正在上传图床…"), level: toastLevel)
         Task { @MainActor in
             defer {
                 isUploadBusy = false
@@ -248,16 +279,22 @@ final class AnnotationEditorActions: NSObject {
             }
             do {
                 let link = try await ImageHost.upload(png: data)
-                guard isValid() else { return }
+                guard isValid() else {
+                    Toast.dismiss()
+                    return
+                }
                 let text = AppSettings.shared.imageHostLinkFormat.text(url: link)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
-                notify(L("已上传，链接已复制"), link)
+                Toast.showSuccess(title: L("已上传，链接已复制"), detail: link, level: toastLevel)
             } catch {
-                guard isValid() else { return }
+                guard isValid() else {
+                    Toast.dismiss()
+                    return
+                }
                 let detail = (error as? ImageHostError)?.errorDescription ?? error.localizedDescription
                 Log.app.error("图床上传失败: \(detail, privacy: .public)")
-                notify(L("上传失败"), detail)
+                Toast.showError(title: L("上传失败"), detail: detail, level: toastLevel)
             }
         }
     }
@@ -277,11 +314,12 @@ final class AnnotationEditorActions: NSObject {
         } catch {
             // 保存失败绝不能假装成功：不弹 Finder、不发已保存通知、不关窗，留着让用户重试
             Log.app.error("截图保存失败: \(url.path, privacy: .public) \(error.localizedDescription, privacy: .public)")
-            notify(L("保存失败"), error.localizedDescription)
+            Toast.showError(title: L("保存失败"), detail: error.localizedDescription, level: toastLevel)
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
         CompletionNotifier.shared.postSavedImage(url: url)
+        Toast.showSuccess(title: L("已保存图片"), detail: url.lastPathComponent)
         onClose()
     }
 
@@ -290,6 +328,7 @@ final class AnnotationEditorActions: NSObject {
         let nsImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.writeObjects([nsImage]) else { return }
+        Toast.showSuccess(title: L("已复制到剪贴板"), detail: "\(cg.width) × \(cg.height)")
         onClose()
     }
 

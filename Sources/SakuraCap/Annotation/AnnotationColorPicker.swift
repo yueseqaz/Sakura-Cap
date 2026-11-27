@@ -54,11 +54,15 @@ final class AnnotationColorPicker: NSButton {
                 NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
                 return true
             }
-            item.state = selectedColor.usingColorSpace(.sRGB) == swatch.1.usingColorSpace(.sRGB) ? .on : .off
+            let selectedHex = selectedColor.hexString.uppercased()
+            item.state = selectedHex == swatch.1.hexString.uppercased() ? .on : .off
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let custom = NSMenuItem(title: "HEX…", action: #selector(enterHex), keyEquivalent: "")
+        let hexCode = selectedColor.hexString.uppercased()
+        let matchesPreset = Self.swatches.contains { $0.1.hexString.uppercased() == hexCode }
+        let customTitle = matchesPreset ? "HEX…" : "HEX (\(hexCode))…"
+        let custom = NSMenuItem(title: customTitle, action: #selector(enterHex), keyEquivalent: "")
         custom.target = self
         menu.addItem(custom)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
@@ -70,26 +74,34 @@ final class AnnotationColorPicker: NSButton {
     }
 
     @objc private func enterHex() {
-        let alert = NSAlert()
-        alert.messageText = L("输入颜色 HEX")
-        alert.informativeText = "#RRGGBB"
-        alert.addButton(withTitle: L("确定"))
-        alert.addButton(withTitle: L("取消"))
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 210, height: 24))
-        if let color = selectedColor.usingColorSpace(.sRGB) {
-            field.stringValue = String(format: "#%02X%02X%02X", Int((color.redComponent * 255).rounded()),
-                                       Int((color.greenComponent * 255).rounded()), Int((color.blueComponent * 255).rounded()))
+        var draft = selectedColor.usingColorSpace(.sRGB).map {
+            String(format: "#%02X%02X%02X", Int(($0.redComponent * 255).rounded()),
+                   Int(($0.greenComponent * 255).rounded()), Int(($0.blueComponent * 255).rounded()))
+        } ?? ""
+        var errorNote: String?
+        while true {
+            let alert = NSAlert()
+            alert.messageText = L("输入颜色 HEX")
+            alert.informativeText = errorNote ?? "#RRGGBB"
+            alert.addButton(withTitle: L("确定"))
+            alert.addButton(withTitle: L("取消"))
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 210, height: 24))
+            field.stringValue = draft
+            alert.accessoryView = field
+            willPresentDialog?()
+            let response = alert.runModal()
+            didDismissDialog?()
+            guard response == .alertFirstButtonReturn else { return }
+            draft = field.stringValue
+            let hex = draft.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+            if hex.count == 6, let value = UInt32(hex, radix: 16) {
+                select(NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255,
+                               green: CGFloat((value >> 8) & 0xff) / 255,
+                               blue: CGFloat(value & 0xff) / 255, alpha: 1))
+                return
+            }
+            errorNote = L("格式无效，请输入 6 位 HEX（如 #FF3B30）")
         }
-        alert.accessoryView = field
-        willPresentDialog?()
-        let response = alert.runModal()
-        didDismissDialog?()
-        guard response == .alertFirstButtonReturn else { return }
-        let hex = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return }
-        select(NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255,
-                       green: CGFloat((value >> 8) & 0xff) / 255,
-                       blue: CGFloat(value & 0xff) / 255, alpha: 1))
     }
 
     private func select(_ color: NSColor) {

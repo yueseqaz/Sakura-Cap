@@ -23,7 +23,7 @@ Sakura-Cap focuses on doing one thing well: capturing your screen. No Dock icon,
 
 **Screenshots**
 - Full-screen / region capture
-- **Choose your annotation workflow** in Settings → General → Screenshot Annotation: keep the separate editor (default), or annotate in place on a frozen screen with a movable, resizable selection, then copy or save
+- **Choose your annotation workflow** in Settings → General → Screenshot Annotation: keep the separate editor (default), or annotate in place — frame a region on a frozen screen, then annotate, copy, or save (double-click or ⌘A selects the whole screen)
 - In-place mode shares the complete editor tools, with a bottom dock, right-side actions, contextual properties, zoom, undoable crop, and Tab to hide controls
 - **OCR**: select an area, recognition runs offline via system Vision, text goes straight to your clipboard
 - **QR code recognition**: select to decode and copy the content

@@ -285,10 +285,10 @@ final class ScrollingCapture {
 
     private func updateManualCandidate(_ frame: CGImage) {
         guard !segments.isEmpty else { return }
-        let grayNew = blurVertical(gray(frame), width: 60, height: frame.height)
-        let match = bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: frame.height)
+        let grayNew = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: frame.height)
+        let match = ScrollingMatch.bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: frame.height)
         manualCandidateShift = match.shift
-        manualCandidateReliable = isReliable(match: match, height: frame.height)
+        manualCandidateReliable = ScrollingMatch.isReliable(match: match, height: frame.height)
         manualCandidateFrame = manualCandidateReliable ? frame : nil
         if manualCandidateReliable {
             if let previous = manualPreviousCandidateShift, abs(previous - match.shift) <= 4 {
@@ -349,11 +349,6 @@ final class ScrollingCapture {
         hud?.setManualProgress(shift: 0, target: manualTargetShift,
                                min: manualMinShift, max: manualMaxShift,
                                state: L("已拼接，请向下滚动至绿色区域"))
-    }
-
-    private func isReliable(match: (shift: Int, score: Int, score0: Int), height: Int) -> Bool {
-        guard match.shift >= 3, match.shift < height - 8 else { return false }
-        return match.score <= 10 || match.score < match.score0 - match.score
     }
 
     private func captureCurrentFrame() async -> CGImage? {
@@ -421,13 +416,13 @@ final class ScrollingCapture {
             segments = [(frame, CGRect(x: 0, y: 0, width: width, height: height))]
             stitchedHeight = height
             stitchedWidth = width
-            lastGray = blurVertical(gray(frame), width: 60, height: height)
+            lastGray = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: height)
             updateHUD()
             return true
         }
 
-        let grayNew = blurVertical(gray(frame), width: 60, height: height)
-        let match = bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: height)
+        let grayNew = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: height)
+        let match = ScrollingMatch.bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: height)
         Log.capture.debug("长截图匹配 shift=\(match.shift) score=\(match.score) score0=\(match.score0) height=\(height)")
         guard match.shift >= 3, match.shift < height - 8 else {
             return false // 保留上一帧作为基准，等待同一步的稳定画面重试
@@ -499,7 +494,7 @@ final class ScrollingCapture {
         segments.removeLast()
         stitchedHeight = segments.reduce(0) { $0 + Int($1.rect.height) }
         if let last = segments.last {
-            lastGray = blurVertical(gray(last.image), width: 60, height: last.image.height)
+            lastGray = ScrollingMatch.blurVertical(ScrollingMatch.gray(last.image), width: 60, height: last.image.height)
         }
         manualCandidateFrame = nil
         manualCandidateShift = 0
@@ -536,323 +531,5 @@ final class ScrollingCapture {
             yFromTop += Int(segment.rect.height)
         }
         return ctx.makeImage()
-    }
-
-    // MARK: - 重叠匹配
-
-    private func gray(_ image: CGImage, sampleWidth: Int = 60) -> [UInt8] {
-        let height = image.height
-        guard height > 0, let ctx = CGContext(data: nil, width: sampleWidth, height: height,
-                                              bitsPerComponent: 8, bytesPerRow: sampleWidth,
-                                              space: CGColorSpaceCreateDeviceGray(),
-                                              bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return [] }
-        ctx.interpolationQuality = .low
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: height))
-        guard let data = ctx.data else { return [] }
-        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: sampleWidth * height))
-    }
-
-    /// 在 next 里找到 prev 底部的重叠。
-    /// 返回 (shift, score, score0)：shift=0 表示没滚动/没把握；score0 是 shift=0 的静止基线。
-    /// 逐行打分后取截尾均值（去掉最差 25% 的行），固定顶栏/悬浮元素不再左右总分。
-    private func bestVerticalShift(prev: [UInt8], next: [UInt8], width: Int, height: Int) -> (shift: Int, score: Int, score0: Int) {
-        guard !prev.isEmpty, !next.isEmpty, prev.count >= width * height, next.count >= width * height else { return (0, .max, .max) }
-        let maxShift = Int(Double(height) * 0.75) // 允许更快滚动（至少 25% 重叠）
-        var bestShift = 0
-        var bestScore = Int.max
-        var score0 = Int.max
-        var shift = 0 // 从 0 开始，静止画面才能正确匹配为 0
-        while shift <= maxShift {
-            var rowScores: [Int] = []
-            // Ignore the extreme bottom/top bands where fixed toolbars and
-            // chat composers commonly stay pinned during scrolling.
-            var y = max(shift, Int(Double(height) * 0.10))
-            let endY = Int(Double(height) * 0.88)
-            while y < endY {
-                let py = y * width
-                let ny = (y - shift) * width
-                var diff = 0
-                var x = 0
-                while x < width {
-                    diff += abs(Int(prev[py + x]) - Int(next[ny + x]))
-                    x += 1
-                }
-                rowScores.append(diff / width)
-                y += 6
-            }
-            if !rowScores.isEmpty {
-                rowScores.sort()
-                let keep = max(1, rowScores.count * 3 / 4)
-                let score = rowScores.prefix(keep).reduce(0, +) / keep
-                if shift == 0 { score0 = score }
-                if score < bestScore { bestScore = score; bestShift = shift }
-            }
-            shift += 2
-        }
-        return (bestShift, bestScore, score0)
-    }
-
-    /// 纵向均值模糊（5-tap）：洗掉 Retina 非整数滚动落点造成的亚像素差。
-    /// 不模糊的话，半像素位移的匹配分数会超过阈值、被误判成"没滚动"。
-    private func blurVertical(_ g: [UInt8], width: Int, height: Int, radius: Int = 2) -> [UInt8] {
-        guard height > 2 * radius + 1 else { return g }
-        var out = [UInt8](repeating: 0, count: g.count)
-        for y in 0..<height {
-            let lo = max(0, y - radius)
-            let hi = min(height - 1, y + radius)
-            for x in 0..<width {
-                var sum = 0
-                for yy in lo...hi { sum += Int(g[yy * width + x]) }
-                out[y * width + x] = UInt8(sum / (hi - lo + 1))
-            }
-        }
-        return out
-    }
-}
-
-/// 长截图时的悬浮提示条：框选后选择自动或精准手动，手动模式显示位移校准条。
-final class ScrollingHUDWindow: NSPanel {
-    private let heightLabel = NSTextField(labelWithString: "")
-    private let stateLabel = NSTextField(labelWithString: L("选择滚动方式"))
-    private let manualMeter = ManualScrollMeterView()
-    private let scrollButton = NSButton(title: L("暂停"), target: nil, action: nil)
-    private let autoChoiceButton = NSButton(title: L("自动滚动"), target: nil, action: nil)
-    private let manualChoiceButton = NSButton(title: L("精准手动"), target: nil, action: nil)
-    private let undoButton = NSButton(title: L("撤销上一段"), target: nil, action: nil)
-    private let finishButton = NSButton(title: L("完成"), target: nil, action: nil)
-    private let cancelButton = NSButton(title: L("取消"), target: nil, action: nil)
-
-    init(onFinish: @escaping () -> Void, onCancel: @escaping () -> Void,
-         onToggleScroll: @escaping () -> Void,
-         onChooseAuto: @escaping () -> Void, onChooseManual: @escaping () -> Void,
-         onUndo: @escaping () -> Void) {
-        let size = NSSize(width: 390, height: 52)
-        super.init(contentRect: NSRect(origin: .zero, size: size),
-                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        isFloatingPanel = true
-        becomesKeyOnlyIfNeeded = true
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .readOnly
-        isMovableByWindowBackground = true
-
-        let container = NSView(frame: NSRect(origin: .zero, size: size))
-        SettingsAppearance.applySurface(to: container, fill: SettingsAppearance.sidebar,
-                                        border: SettingsAppearance.separator, radius: 12)
-
-        stateLabel.font = .systemFont(ofSize: 12)
-        stateLabel.lineBreakMode = .byTruncatingTail
-        stateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stateLabel.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        heightLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        heightLabel.textColor = .secondaryLabelColor
-        heightLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
-
-        scrollButton.bezelStyle = .rounded
-        scrollButton.target = ClosureTarget.shared
-        scrollButton.action = #selector(ClosureTarget.toggleScrollTapped)
-        ClosureTarget.shared.toggleScroll = onToggleScroll
-
-        autoChoiceButton.bezelStyle = .rounded
-        autoChoiceButton.target = ClosureTarget.shared
-        autoChoiceButton.action = #selector(ClosureTarget.chooseAutoTapped)
-        ClosureTarget.shared.chooseAuto = onChooseAuto
-
-        manualChoiceButton.bezelStyle = .rounded
-        manualChoiceButton.target = ClosureTarget.shared
-        manualChoiceButton.action = #selector(ClosureTarget.chooseManualTapped)
-        ClosureTarget.shared.chooseManual = onChooseManual
-
-        undoButton.bezelStyle = .rounded
-        undoButton.target = ClosureTarget.shared
-        undoButton.action = #selector(ClosureTarget.undoTapped)
-        ClosureTarget.shared.undo = onUndo
-
-        finishButton.bezelStyle = .rounded
-        finishButton.target = ClosureTarget.shared
-        finishButton.action = #selector(ClosureTarget.finishTapped)
-        ClosureTarget.shared.finish = onFinish
-        cancelButton.bezelStyle = .rounded
-        cancelButton.target = ClosureTarget.shared
-        cancelButton.action = #selector(ClosureTarget.cancelTapped)
-        ClosureTarget.shared.cancel = onCancel
-
-        manualMeter.translatesAutoresizingMaskIntoConstraints = false
-        manualMeter.isHidden = true
-        manualMeter.widthAnchor.constraint(equalToConstant: 110).isActive = true
-        manualMeter.heightAnchor.constraint(equalToConstant: 10).isActive = true
-
-        let stack = NSStackView(views: [stateLabel, heightLabel, manualMeter, scrollButton,
-                                        autoChoiceButton, manualChoiceButton,
-                                        undoButton, finishButton, cancelButton])
-        stack.orientation = .horizontal
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-        ])
-        contentView = container
-        setChooseMode()
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
-            let visible = screen.visibleFrame
-            setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.minY + 24))
-        }
-    }
-
-    private func refit() {
-        contentView?.layoutSubtreeIfNeeded()
-        let fitted = contentView?.fittingSize ?? frame.size
-        if fitted.width > 1 { setContentSize(fitted) }
-    }
-
-    /// 框选后的第一步：只展示「自动滚动 / 精准手动 / 取消」
-    func setChooseMode() {
-        stateLabel.stringValue = L("选择滚动方式")
-        heightLabel.isHidden = true
-        scrollButton.isHidden = true
-        manualMeter.isHidden = true
-        undoButton.isHidden = true
-        undoButton.isEnabled = false
-        finishButton.isHidden = true
-        autoChoiceButton.isHidden = false
-        manualChoiceButton.isHidden = false
-        refit()
-    }
-
-    /// 选定滚动方式后：展示运行态控件（进度 / 暂停或恢复自动 / 完成 / 取消）
-    func setRunningMode() {
-        autoChoiceButton.isHidden = true
-        manualChoiceButton.isHidden = true
-        manualMeter.isHidden = true
-        heightLabel.isHidden = false
-        scrollButton.isHidden = false
-        undoButton.isHidden = false
-        undoButton.isEnabled = false
-        finishButton.isHidden = false
-        setContentSize(NSSize(width: 680, height: 52))
-    }
-
-    func setManualMode() {
-        setRunningMode()
-        manualMeter.isHidden = false
-        undoButton.isEnabled = true
-        scrollButton.title = L("自动滚动")
-        setContentSize(NSSize(width: 680, height: 52))
-    }
-
-    func setHeight(_ height: Int) {
-        heightLabel.stringValue = String(format: L("已拼接 %d px"), height)
-    }
-
-    func setScrollState(_ message: String, running: Bool) {
-        stateLabel.stringValue = message
-        // running=自动滚动中可暂停；停止后按钮变为恢复自动滚动（手动模式常驻）
-        scrollButton.title = running ? L("暂停") : L("自动滚动")
-        // Keep the running HUD width stable while status text and pixel values change.
-    }
-
-    func setManualProgress(shift: Int, target: Int, min: Int, max: Int, state: String) {
-        stateLabel.stringValue = state
-        manualMeter.update(shift: shift, target: target, min: min, max: max)
-        heightLabel.stringValue = target > 0
-            ? String(format: L("本段 %d / %d px"), shift, target)
-            : L("等待首帧")
-        // Do not refit while tracking; status text must not move the HUD.
-    }
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-}
-
-/// 手动长截图的位移校准条：绿色区域是本次允许提交的滚动范围。
-final class ManualScrollMeterView: NSView {
-    private var shift = 0
-    private var target = 1
-    private var minShift = 0
-    private var maxShift = 1
-
-    func update(shift: Int, target: Int, min: Int, max maxShiftValue: Int) {
-        self.shift = Swift.max(0, shift)
-        self.target = Swift.max(1, target)
-        self.minShift = Swift.max(0, min)
-        self.maxShift = Swift.max(self.minShift + 1, maxShiftValue)
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let bounds = bounds.insetBy(dx: 1, dy: 2)
-        let radius = bounds.height / 2
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-
-        let scale = bounds.width / CGFloat(maxShift)
-        let safe = CGRect(x: bounds.minX + CGFloat(minShift) * scale,
-                          y: bounds.minY,
-                          width: CGFloat(maxShift - minShift) * scale,
-                          height: bounds.height)
-        NSColor.systemGreen.withAlphaComponent(0.78).setFill()
-        NSBezierPath(roundedRect: safe, xRadius: radius, yRadius: radius).fill()
-
-        let targetX = min(bounds.maxX, max(bounds.minX, bounds.minX + CGFloat(target) * scale))
-        NSColor.white.withAlphaComponent(0.9).setFill()
-        NSBezierPath(rect: CGRect(x: targetX - 1, y: bounds.minY, width: 2, height: bounds.height)).fill()
-
-        let x = min(bounds.maxX, max(bounds.minX, bounds.minX + CGFloat(shift) * scale))
-        NSColor.labelColor.setFill()
-        NSBezierPath(ovalIn: CGRect(x: x - 3, y: bounds.midY - 3, width: 6, height: 6)).fill()
-    }
-}
-
-/// 简单闭包目标（按钮 target/action）
-final class ClosureTarget: NSObject {
-    static let shared = ClosureTarget()
-    var finish: (() -> Void)?
-    var cancel: (() -> Void)?
-    var toggleScroll: (() -> Void)?
-    var chooseAuto: (() -> Void)?
-    var chooseManual: (() -> Void)?
-    var undo: (() -> Void)?
-    @objc func finishTapped() { finish?() }
-    @objc func cancelTapped() { cancel?() }
-    @objc func toggleScrollTapped() { toggleScroll?() }
-    @objc func chooseAutoTapped() { chooseAuto?() }
-    @objc func chooseManualTapped() { chooseManual?() }
-    @objc func undoTapped() { undo?() }
-}
-
-/// 长截图实时预览：把当前拼接结果缩略显示在旁边
-final class ScrollingPreviewWindow: NSWindow {
-    private let imageView = NSImageView()
-
-    init(region: RegionSelection) {
-        let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let maxHeight = min(440, visible.height * 0.55)
-        let aspect = region.sckRect.height > 0 ? region.sckRect.width / region.sckRect.height : 0.6
-        let width = max(120, min(maxHeight * aspect, 320))
-        super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: maxHeight),
-                   styleMask: [.borderless], backing: .buffered, defer: false)
-        isOpaque = false
-        backgroundColor = NSColor.black.withAlphaComponent(0.35)
-        hasShadow = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .readOnly
-        ignoresMouseEvents = true
-        imageView.frame = NSRect(origin: .zero, size: NSSize(width: width, height: maxHeight))
-        imageView.autoresizingMask = [.width, .height]
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        contentView = imageView
-        setFrameOrigin(NSPoint(x: visible.maxX - width - 16, y: visible.midY - maxHeight / 2))
-    }
-
-    func update(image: CGImage) {
-        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 }

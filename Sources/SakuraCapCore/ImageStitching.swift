@@ -2,18 +2,26 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-struct StitchImage: Identifiable, Sendable {
-    let id: UUID
-    let url: URL
-    let pixelSize: CGSize
-    let preview: CGImage
-    var frame: CGRect
+public struct StitchImage: Identifiable, Sendable {
+    public let id: UUID
+    public let url: URL
+    public let pixelSize: CGSize
+    public let preview: CGImage
+    public var frame: CGRect
+
+    public init(id: UUID, url: URL, pixelSize: CGSize, preview: CGImage, frame: CGRect) {
+        self.id = id
+        self.url = url
+        self.pixelSize = pixelSize
+        self.preview = preview
+        self.frame = frame
+    }
 }
 
-enum StitchBackground: Int, CaseIterable, Sendable {
+public enum StitchBackground: Int, CaseIterable, Sendable {
     case transparent, white, black
 
-    var title: String {
+    public var title: String {
         switch self {
         case .transparent: return L("透明背景")
         case .white: return L("白色背景")
@@ -22,28 +30,33 @@ enum StitchBackground: Int, CaseIterable, Sendable {
     }
 }
 
-struct StitchDocument: Sendable {
-    static let imageLimit = 32
-    static let pixelLimit: CGFloat = 24_000_000
-    static let edgeLimit: CGFloat = 32_768
-    var images: [StitchImage] = []
-    var background: StitchBackground = .transparent
+public struct StitchDocument: Sendable {
+    public static let imageLimit = 32
+    public static let pixelLimit: CGFloat = 24_000_000
+    public static let edgeLimit: CGFloat = 32_768
+    public var images: [StitchImage]
+    public var background: StitchBackground
 
-    var bounds: CGRect {
+    public init(images: [StitchImage] = [], background: StitchBackground = .transparent) {
+        self.images = images
+        self.background = background
+    }
+
+    public var bounds: CGRect {
         images.reduce(CGRect.null) { $0.union($1.frame) }
     }
 
     // Outward rounding keeps subpixel placements from cropping an image edge.
-    var outputBounds: CGRect { images.isEmpty ? .zero : bounds.integral }
+    public var outputBounds: CGRect { images.isEmpty ? .zero : bounds.integral }
 
-    var canExport: Bool {
+    public var canExport: Bool {
         let size = outputBounds.size
         return size.width.isFinite && size.height.isFinite && size.width >= 1 && size.height >= 1
             && size.width <= Self.edgeLimit && size.height <= Self.edgeLimit
             && size.width * size.height <= Self.pixelLimit
     }
 
-    mutating func append(_ imported: [StitchImage], gap: CGFloat) {
+    public mutating func append(_ imported: [StitchImage], gap: CGFloat) {
         var x = images.isEmpty ? 0 : bounds.maxX + gap
         let y = images.isEmpty ? 0 : bounds.minY
         for var image in imported.prefix(max(0, Self.imageLimit - images.count)) {
@@ -53,7 +66,7 @@ struct StitchDocument: Sendable {
         }
     }
 
-    mutating func arrange(vertical: Bool, gap: CGFloat) {
+    public mutating func arrange(vertical: Bool, gap: CGFloat) {
         var offset: CGFloat = 0
         for index in images.indices {
             images[index].frame.origin = vertical ? CGPoint(x: 0, y: offset) : CGPoint(x: offset, y: 0)
@@ -61,17 +74,17 @@ struct StitchDocument: Sendable {
         }
     }
 
-    static func resizedFrame(_ image: StitchImage, scale: CGFloat) -> CGRect {
+    public static func resizedFrame(_ image: StitchImage, scale: CGFloat) -> CGRect {
         let scale = min(8, max(0.01, scale))
         return CGRect(origin: image.frame.origin,
                       size: CGSize(width: image.pixelSize.width * scale, height: image.pixelSize.height * scale))
     }
 }
 
-enum StitchFailure: LocalizedError {
+public enum StitchFailure: LocalizedError {
     case unreadable(String), sourceTooLarge, tooLarge, encoding
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .unreadable(let name): return String(format: L("无法读取图片：%@"), name)
         case .sourceTooLarge: return L("源图片过大，请先缩小到 6400 万像素以内。")
@@ -81,8 +94,8 @@ enum StitchFailure: LocalizedError {
     }
 }
 
-enum StitchRenderer {
-    static func load(_ url: URL) throws -> StitchImage {
+public enum StitchRenderer {
+    public static func load(_ url: URL) throws -> StitchImage {
         try autoreleasepool {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -112,7 +125,7 @@ enum StitchRenderer {
         ] as CFDictionary)
     }
 
-    static func render(_ document: StitchDocument) throws -> CGImage {
+    public static func render(_ document: StitchDocument) throws -> CGImage {
         try Task.checkCancellation()
         guard document.canExport else { throw StitchFailure.tooLarge }
         let bounds = document.outputBounds
@@ -153,7 +166,7 @@ enum StitchRenderer {
         return result
     }
 
-    static func pngData(_ document: StitchDocument) throws -> Data {
+    public static func pngData(_ document: StitchDocument) throws -> Data {
         let image = try render(document)
         try Task.checkCancellation()
         let data = NSMutableData()

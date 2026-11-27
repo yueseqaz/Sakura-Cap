@@ -25,19 +25,19 @@ final class UpdateReleaseWindow: NSWindowController {
     }
 
     private func present(activate: Bool) {
+        guard let window else { return }
         if activate {
             NSApp.activate(ignoringOtherApps: true)
-            window?.makeKeyAndOrderFront(nil)
-        } else {
-            window?.orderFront(nil)
         }
+        Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: activate)
     }
 
     private init(version: String, notes: String, isNewer: Bool, pageURL: URL?, onInstall: @escaping () -> Void) {
         self.pageURL = pageURL
         self.onInstall = onInstall
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 540),
-                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 520, height: 420)
         window.isReleasedWhenClosed = false
         window.title = L("Sakura-Cap 更新")
         WindowPresentation.configure(window)
@@ -48,31 +48,35 @@ final class UpdateReleaseWindow: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     private func buildPage(version: String, notes: String, isNewer: Bool) {
-        let canvas = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 620, height: 540))
+        let size = window?.contentView?.bounds.size ?? NSSize(width: 620, height: 540)
+        let canvas = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         canvas.material = .windowBackground
         canvas.state = .active
+        canvas.autoresizingMask = [.width, .height]
         window?.contentView = canvas
 
-        let icon = NSImageView(frame: NSRect(x: 32, y: 418, width: 64, height: 64))
+        let icon = NSImageView()
         icon.image = NSApp.applicationIconImage
+        icon.translatesAutoresizingMaskIntoConstraints = false
         canvas.addSubview(icon)
-        addLabel(isNewer ? L("发现新版本") : L("已是最新版本"),
-                 frame: NSRect(x: 114, y: 464, width: 460, height: 19),
-                 font: .systemFont(ofSize: 12, weight: .semibold), color: .secondaryLabelColor, to: canvas)
-        addLabel("Sakura-Cap \(version)", frame: NSRect(x: 112, y: 425, width: 470, height: 40),
-                 font: .systemFont(ofSize: 28, weight: .bold), color: .labelColor, to: canvas)
-        addLabel(isNewer ? String(format: L("当前版本 v%@，已发布新版本。"), AppInfo.version)
-                         : L("看看这个版本有哪些变化。"),
-                 frame: NSRect(x: 114, y: 405, width: 470, height: 20),
-                 font: .systemFont(ofSize: 13), color: .secondaryLabelColor, to: canvas)
-        addLabel(L("版本更新内容"), frame: NSRect(x: 32, y: 359, width: 160, height: 24),
-                 font: .systemFont(ofSize: 16, weight: .semibold), color: .labelColor, to: canvas)
-        addSeparator(y: 350, to: canvas)
 
-        let scroll = NSScrollView(frame: NSRect(x: 32, y: 79, width: 556, height: 258))
+        let badge = makeLabel(isNewer ? L("发现新版本") : L("已是最新版本"),
+                              font: .systemFont(ofSize: 12, weight: .semibold), color: .secondaryLabelColor)
+        let titleLabel = makeLabel("Sakura-Cap \(version)",
+                                   font: .systemFont(ofSize: 28, weight: .bold), color: .labelColor)
+        let subLabel = makeLabel(isNewer ? String(format: L("当前版本 v%@，已发布新版本。"), AppInfo.version)
+                                         : L("看看这个版本有哪些变化。"),
+                                 font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+        let sectionLabel = makeLabel(L("版本更新内容"),
+                                     font: .systemFont(ofSize: 16, weight: .semibold), color: .labelColor)
+        let topSep = makeSeparator()
+        let bottomSep = makeSeparator()
+
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 542, height: 258))
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: max(300, size.width - 78), height: 240))
         text.isEditable = false
         text.isSelectable = true
         text.drawsBackground = false
@@ -82,41 +86,93 @@ final class UpdateReleaseWindow: NSWindowController {
         text.textContainerInset = NSSize(width: 0, height: 8)
         text.textStorage?.setAttributedString(Self.renderNotes(notes))
         scroll.documentView = text
-        canvas.addSubview(scroll)
 
-        addSeparator(y: 64, to: canvas)
-        if pageURL != nil {
-            let link = NSButton(title: L("查看发布页"), target: self, action: #selector(openRelease))
-            link.bezelStyle = .inline
-            link.contentTintColor = .controlAccentColor
-            link.frame = NSRect(x: 28, y: 20, width: 118, height: 28)
-            canvas.addSubview(link)
+        for v in [badge, titleLabel, subLabel, sectionLabel, topSep, scroll, bottomSep] {
+            canvas.addSubview(v)
         }
+
+        let footer = NSStackView()
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 10
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        if pageURL != nil {
+            let link = ReleaseLinkButton(title: L("查看发布页"), target: self, action: #selector(openRelease))
+            link.bezelStyle = .inline
+            link.isBordered = false
+            link.contentTintColor = .controlAccentColor
+            link.font = .systemFont(ofSize: 13, weight: .medium)
+            footer.addArrangedSubview(link)
+        }
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        footer.addArrangedSubview(spacer)
+
         let close = NSButton(title: isNewer ? L("稍后") : L("完成"), target: self, action: #selector(hide))
         close.bezelStyle = .rounded
-        close.frame = NSRect(x: isNewer ? 390 : 510, y: 18, width: 78, height: 30)
-        canvas.addSubview(close)
+        footer.addArrangedSubview(close)
         if isNewer {
             let install = NSButton(title: L("下载并安装"), target: self, action: #selector(installUpdate))
             install.bezelStyle = .rounded
+            install.bezelColor = .controlAccentColor
             install.keyEquivalent = "\r"
-            install.frame = NSRect(x: 474, y: 18, width: 114, height: 30)
-            canvas.addSubview(install)
+            footer.addArrangedSubview(install)
         }
+        canvas.addSubview(footer)
+
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 32),
+            icon.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 32),
+            icon.widthAnchor.constraint(equalToConstant: 64),
+            icon.heightAnchor.constraint(equalToConstant: 64),
+
+            badge.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 18),
+            badge.topAnchor.constraint(equalTo: icon.topAnchor, constant: 2),
+            badge.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -32),
+
+            titleLabel.leadingAnchor.constraint(equalTo: badge.leadingAnchor),
+            titleLabel.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: 2),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -32),
+
+            subLabel.leadingAnchor.constraint(equalTo: badge.leadingAnchor),
+            subLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: canvas.trailingAnchor, constant: -32),
+
+            sectionLabel.leadingAnchor.constraint(equalTo: icon.leadingAnchor),
+            sectionLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 24),
+
+            topSep.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 32),
+            topSep.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -32),
+            topSep.topAnchor.constraint(equalTo: sectionLabel.bottomAnchor, constant: 8),
+
+            scroll.leadingAnchor.constraint(equalTo: topSep.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: topSep.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topSep.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: bottomSep.topAnchor, constant: -10),
+
+            bottomSep.leadingAnchor.constraint(equalTo: topSep.leadingAnchor),
+            bottomSep.trailingAnchor.constraint(equalTo: topSep.trailingAnchor),
+            bottomSep.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -14),
+
+            footer.leadingAnchor.constraint(equalTo: topSep.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: topSep.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -18),
+        ])
     }
 
-    private func addLabel(_ value: String, frame: NSRect, font: NSFont, color: NSColor, to view: NSView) {
+    private func makeLabel(_ value: String, font: NSFont, color: NSColor) -> NSTextField {
         let label = NSTextField(labelWithString: value)
-        label.frame = frame
         label.font = font
         label.textColor = color
-        view.addSubview(label)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
     }
 
-    private func addSeparator(y: CGFloat, to view: NSView) {
-        let line = NSBox(frame: NSRect(x: 32, y: y, width: 556, height: 1))
+    private func makeSeparator() -> NSBox {
+        let line = NSBox()
         line.boxType = .separator
-        view.addSubview(line)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        return line
     }
 
     private static func renderNotes(_ markdown: String) -> NSAttributedString {
@@ -178,7 +234,19 @@ final class UpdateReleaseWindow: NSWindowController {
         return output
     }
 
-    @objc private func hide() { window?.orderOut(nil) }
+    @objc private func hide() {
+        guard let window else { return }
+        Motion.fadeOutWindow(window, duration: Motion.fast)
+    }
     @objc private func openRelease() { if let pageURL { NSWorkspace.shared.open(pageURL) } }
-    @objc private func installUpdate() { window?.orderOut(nil); onInstall() }
+    @objc private func installUpdate() {
+        window?.orderOut(nil)
+        onInstall()
+    }
+}
+
+private final class ReleaseLinkButton: NSButton {
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
 }

@@ -1,5 +1,8 @@
 import AppKit
 
+// Worker mode must exit before creating AppDelegate or scheduling OCR prewarm.
+if OCRWorker.runIfRequested() { exit(0) }
+
 // Sakura-Cap 入口：无 Dock 图标（LSUIElement + accessory policy），全部 UI 挂在状态栏。
 MainActor.assumeIsolated {
     let app = NSApplication.shared

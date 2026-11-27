@@ -127,39 +127,27 @@ enum AIChatClient {
             }
         }
 
+        func buildHistory(textType: String) -> [[String: Any]] {
+            messages.map { message in
+                let parts = imageParts(message)
+                if parts.isEmpty {
+                    return ["role": message.role == .user ? "user" : "assistant", "content": message.text]
+                }
+                var content: [[String: Any]] = [["type": textType, "text": message.text]]
+                content += parts
+                return ["role": "user", "content": content]
+            }
+        }
+
         switch config.format {
         case .openAIChat:
-            let history: [[String: Any]] = [["role": "system", "content": systemPrompt]] + messages.map { message in
-                let parts = imageParts(message)
-                if parts.isEmpty {
-                    return ["role": message.role == .user ? "user" : "assistant", "content": message.text]
-                }
-                var content: [[String: Any]] = [["type": "text", "text": message.text]]
-                content += parts
-                return ["role": "user", "content": content]
-            }
+            let history = buildHistory(textType: "text")
             return ["model": config.model, "stream": true, "messages": [["role": "system", "content": system]] + history]
         case .openAIResponses:
-            let history: [[String: Any]] = messages.map { message in
-                let parts = imageParts(message)
-                if parts.isEmpty {
-                    return ["role": message.role == .user ? "user" : "assistant", "content": message.text]
-                }
-                var content: [[String: Any]] = [["type": "input_text", "text": message.text]]
-                content += parts
-                return ["role": "user", "content": content]
-            }
+            let history = buildHistory(textType: "input_text")
             return ["model": config.model, "stream": true, "instructions": system, "input": history]
         case .anthropic:
-            let history: [[String: Any]] = messages.map { message in
-                let parts = imageParts(message)
-                if parts.isEmpty {
-                    return ["role": message.role == .user ? "user" : "assistant", "content": message.text]
-                }
-                var content: [[String: Any]] = [["type": "text", "text": message.text]]
-                content += parts
-                return ["role": "user", "content": content]
-            }
+            let history = buildHistory(textType: "text")
             return ["model": config.model, "max_tokens": 4096, "stream": true,
                     "system": system, "messages": history]
         }

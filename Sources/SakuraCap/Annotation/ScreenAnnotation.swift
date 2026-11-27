@@ -8,6 +8,8 @@ final class ScreenAnnotationController: NSObject {
     private var overlays: [NSWindow] = []
     private var canvases: [AnnotationCanvas] = []
     private var toolbar: NSPanel?
+    private var hudContent: NSStackView?
+    private var propertyState = ""
     private var toolPicker: NSSegmentedControl?
     private var colorPicker: AnnotationColorPicker?
     private var undoButton: NSButton?
@@ -19,7 +21,8 @@ final class ScreenAnnotationController: NSObject {
     private var widthSlider: NSSlider?
     private var widthValue: NSTextField?
     private var fontSizeLabel: NSTextField?
-    private var fontSizePopup: NSPopUpButton?
+    private var fontSizeSlider: NSSlider?
+    private var fontSizeValue: NSTextField?
     private var shapeFillSegment: NSSegmentedControl?
     private var mosaicControls: NSStackView?
     private var widthControls: NSStackView?
@@ -78,7 +81,11 @@ final class ScreenAnnotationController: NSObject {
                                                CGWindowID(overlay.windowNumber),
                                                [.boundsIgnoreFraming, .bestResolution])
             }
-            overlay.orderFrontRegardless()
+            if Motion.reduceMotion {
+                overlay.orderFrontRegardless()
+            } else {
+                Motion.fadeInWindow(overlay, finalOrigin: overlay.frame.origin, duration: 0.10)
+            }
             canvases.append(canvas)
             overlays.append(overlay)
         }
@@ -119,8 +126,9 @@ final class ScreenAnnotationController: NSObject {
         picker.segmentCount = tools.count
         picker.trackingMode = .selectOne
         for (index, tool) in tools.enumerated() {
-            picker.setImage(NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: nil), forSegment: index)
+            picker.setImage(NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label), forSegment: index)
             picker.setWidth(30, forSegment: index)
+            picker.setToolTip(tool.label, forSegment: index)
         }
         picker.selectedSegment = 1
         picker.segmentStyle = .rounded
@@ -161,27 +169,18 @@ final class ScreenAnnotationController: NSObject {
         clearButton = clear
         let pass = iconButton("cursorarrow", L("穿透：关"), #selector(passTapped))
         passButton = pass
-        let exit = AnnotationCloseButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: L("结束标注")) ?? NSImage(),
-                                         target: self, action: #selector(exitTapped))
-        exit.configureAppearance()
-        exit.toolTip = L("结束标注")
-        exit.setAccessibilityLabel(L("结束标注"))
-        exit.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        exit.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        let divider = NSView()
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        divider.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        // 和其它工具按钮同一种图标按钮样式：不额外做分隔线/红色圆形悬停，
+        // 只靠末尾位置和 tooltip 表达「结束」。
+        let exit = iconButton("xmark", L("结束标注"), #selector(exitTapped))
         let grip = NSImageView(image: NSImage(systemSymbolName: "circle.grid.2x3.fill", accessibilityDescription: L("拖动移动")) ?? NSImage())
         grip.contentTintColor = .secondaryLabelColor
         grip.toolTip = L("拖动移动")
         grip.widthAnchor.constraint(equalToConstant: 17).isActive = true
-        let top = NSStackView(views: [grip, picker, color, undo, redo, delete, measure, clear, pass, divider, exit])
+        let top = NSStackView(views: [grip, picker, color, undo, redo, delete, measure, clear, pass])
         top.orientation = .horizontal
+        top.alignment = .centerY
         top.spacing = 6
-        top.setCustomSpacing(14, after: pass)
-        top.setCustomSpacing(11, after: divider)
+        top.setCustomSpacing(10, after: pass)
 
         let width = NSSlider(value: 4, minValue: 1, maxValue: 20, target: self, action: #selector(widthChanged(_:)))
         width.widthAnchor.constraint(equalToConstant: 110).isActive = true
@@ -196,19 +195,17 @@ final class ScreenAnnotationController: NSObject {
         widthControls = widthRow
 
         let fontTitle = NSTextField(labelWithString: L("字号"))
-        let fontPopup = NSPopUpButton()
-        for size in AnnotationCanvas.textFontSizes {
-            fontPopup.addItem(withTitle: "\(Int(size))")
-            fontPopup.lastItem?.representedObject = size
-            fontPopup.lastItem?.tag = Int(size)
-        }
-        fontPopup.target = self
-        fontPopup.action = #selector(fontSizeChanged(_:))
-        fontPopup.widthAnchor.constraint(equalToConstant: 58).isActive = true
-        let fontRow = NSStackView(views: [fontTitle, fontPopup])
+        // 与独立编辑器参数条同款：滑块 + 数值，吸附到工具栏字号档位
+        let fontSlider = NSSlider(value: 24, minValue: 12, maxValue: 112,
+                                  target: self, action: #selector(fontSizeChanged(_:)))
+        fontSlider.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        let fontNumber = NSTextField(labelWithString: "24")
+        fontNumber.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        let fontRow = NSStackView(views: [fontTitle, fontSlider, fontNumber])
         fontRow.spacing = 6
         fontSizeLabel = fontTitle
-        fontSizePopup = fontPopup
+        fontSizeSlider = fontSlider
+        fontSizeValue = fontNumber
 
         let styles = NSSegmentedControl()
         styles.segmentCount = MosaicStyle.allCases.count
@@ -232,16 +229,18 @@ final class ScreenAnnotationController: NSObject {
         mosaicRow.spacing = 6
         mosaicControls = mosaicRow
         let properties = NSStackView(views: [shapeFill, widthRow, fontRow, mosaicRow])
-        properties.orientation = .vertical
-        properties.alignment = .centerX
+        // 参数条与工具同排：HUD 保持单行高度，切换工具时只变宽，不再撑高。
+        properties.orientation = .horizontal
+        properties.alignment = .centerY
+        properties.spacing = 10
         mosaicRow.isHidden = true
         fontRow.isHidden = true
-        let stack = NSStackView(views: [top, properties])
-        stack.alignment = .centerX
-        stack.orientation = .vertical
-        stack.spacing = 5
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 13, bottom: 10, right: 13)
-        let size = stack.fittingSize
+        top.addArrangedSubview(properties)
+        top.setCustomSpacing(10, after: properties)
+        top.addArrangedSubview(exit)
+        top.edgeInsets = NSEdgeInsets(top: 10, left: 13, bottom: 10, right: 13)
+        hudContent = top
+        let size = top.fittingSize
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -257,7 +256,7 @@ final class ScreenAnnotationController: NSObject {
             let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: size))
             glass.style = .regular
             glass.cornerRadius = 22
-            glass.contentView = stack
+            glass.contentView = top
             background = glass
         } else {
             let blur = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
@@ -266,28 +265,51 @@ final class ScreenAnnotationController: NSObject {
             blur.wantsLayer = true
             blur.layer?.cornerRadius = 22
             blur.layer?.masksToBounds = true
-            blur.addSubview(stack)
+            blur.addSubview(top)
             background = blur
         }
-        stack.frame = NSRect(origin: .zero, size: size)
-        stack.autoresizingMask = [.width, .height]
+        top.frame = NSRect(origin: .zero, size: size)
+        top.autoresizingMask = [.width, .height]
         panel.contentView = background
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
-        panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - size.width / 2,
-                                     y: screen.visibleFrame.minY + 32))
-        panel.orderFrontRegardless()
+        let origin = NSPoint(x: screen.visibleFrame.midX - size.width / 2,
+                             y: screen.visibleFrame.minY + 32)
+        panel.setFrameOrigin(origin)
+        Motion.fadeInWindow(panel,
+                            finalOrigin: origin,
+                            slideY: Motion.reduceMotion ? 0 : -8,
+                            duration: Motion.fast)
         toolbar = panel
         refreshControls()
     }
 
+    /// 参数条按工具显隐会改变宽度：重新贴合内容并保持底部位置与水平中心。
+    private func updateToolbarSize() {
+        guard let panel = toolbar, let content = hudContent else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        guard size.width > 0, size.height > 0,
+              size != panel.contentView?.bounds.size else { return }
+        let frame = panel.frame
+        var origin = CGPoint(x: frame.midX - size.width / 2, y: frame.minY)
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            origin.x = min(max(visible.minX + 8, origin.x), visible.maxX - size.width - 8)
+            origin.y = min(max(visible.minY + 8, origin.y), visible.maxY - size.height - 8)
+        }
+        content.frame = NSRect(origin: .zero, size: size)
+        Motion.setFrame(panel, to: NSRect(origin: origin, size: size), display: true, animate: true, duration: Motion.fast)
+    }
+
     private func iconButton(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
-                              target: self, action: action)
-        button.isBordered = false
+        let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        button.cornerRadius = 6
+        button.inactiveTintColor = .labelColor
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         button.imagePosition = .imageOnly
-        button.contentTintColor = .labelColor
         button.toolTip = label
         button.setAccessibilityLabel(label)
+        button.target = self
+        button.action = action
         button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
         return button
@@ -343,10 +365,12 @@ final class ScreenAnnotationController: NSObject {
         canvases.forEach { $0.applyLineWidth(value) }
     }
 
-    @objc private func fontSizeChanged(_ sender: NSPopUpButton) {
-        guard let value = sender.selectedItem?.representedObject as? CGFloat else { return }
-        canvases.forEach { $0.applyTextFontSize(value) }
-        refreshControls()
+    @objc private func fontSizeChanged(_ sender: NSSlider) {
+        let target = CGFloat(sender.doubleValue)
+        // 吸附到与工具栏字号一致的档位（同独立编辑器参数条）
+        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
+        fontSizeValue?.stringValue = "\(Int(snapped.rounded()))"
+        canvases.forEach { $0.applyTextFontSize(snapped) }
     }
 
     @objc private func mosaicChanged(_ sender: NSSegmentedControl) {
@@ -374,6 +398,10 @@ final class ScreenAnnotationController: NSObject {
         passButton?.image = NSImage(systemSymbolName: passingThrough ? "cursorarrow.rays" : "cursorarrow",
                                     accessibilityDescription: nil)
         passButton?.toolTip = passingThrough ? L("穿透：开") : L("穿透：关")
+        if passingThrough {
+            Toast.show(title: L("穿透模式已开启"), detail: L("点击工具栏可切换回绘制"),
+                       level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2))
+        }
         refreshControls()
     }
 
@@ -411,11 +439,12 @@ final class ScreenAnnotationController: NSObject {
         mosaicSegment?.isEnabled = !passingThrough
         mosaicSlider?.isEnabled = !passingThrough
         widthSlider?.isEnabled = !passingThrough
-        fontSizePopup?.isEnabled = !passingThrough
+        fontSizeSlider?.isEnabled = !passingThrough
         if let fontSize = editingCanvas()?.currentTextFontSize {
-            fontSizePopup?.selectItem(withTitle: "\(Int(fontSize.rounded()))")
+            fontSizeSlider?.doubleValue = fontSize.rounded()
+            fontSizeValue?.stringValue = "\(Int(fontSize.rounded()))"
         }
-        deleteButton?.isEnabled = !passingThrough && !(editingCanvas()?.annotations.isEmpty ?? true)
+        deleteButton?.isEnabled = !passingThrough && (editingCanvas()?.selectedAnnotation != nil)
         measureButton?.isEnabled = !passingThrough
         // A completed measurement remains visible for reference, but the
         // measure command is no longer active after the second click.
@@ -429,6 +458,12 @@ final class ScreenAnnotationController: NSObject {
         undoButton?.isEnabled = !passingThrough && (editingCanvas()?.canUndo ?? false)
         redoButton?.isEnabled = !passingThrough && (editingCanvas()?.canRedo ?? false)
         clearButton?.isEnabled = !passingThrough && canvases.contains { !$0.annotations.isEmpty || $0.hasMeasurement }
+        // 只有参数条显隐变化会改变工具栏宽度，避免绘制过程中反复重排。
+        let state = "\(shape)-\(mosaic)-\(text)"
+        if state != propertyState {
+            propertyState = state
+            updateToolbarSize()
+        }
     }
 
     func close() {
@@ -436,9 +471,13 @@ final class ScreenAnnotationController: NSObject {
         keyMonitor = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
-        toolbar?.orderOut(nil)
+        if let toolbar {
+            Motion.fadeOutWindow(toolbar, slideY: Motion.reduceMotion ? 0 : -6, duration: 0.10)
+        }
         toolbar = nil
-        overlays.forEach { $0.orderOut(nil) }
+        hudContent = nil
+        propertyState = ""
+        overlays.forEach { Motion.fadeOutWindow($0, duration: 0.10) }
         overlays.removeAll()
         canvases.removeAll()
         toolPicker = nil
@@ -452,7 +491,8 @@ final class ScreenAnnotationController: NSObject {
         widthSlider = nil
         widthValue = nil
         fontSizeLabel = nil
-        fontSizePopup = nil
+        fontSizeSlider = nil
+        fontSizeValue = nil
         mosaicControls = nil
         widthControls = nil
         mosaicSegment = nil
@@ -467,44 +507,4 @@ final class ScreenAnnotationController: NSObject {
 private final class ScreenAnnotationWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-}
-
-private final class AnnotationCloseButton: NSButton {
-    private var hoverTracking: NSTrackingArea?
-    private var isHovered = false
-
-    func configureAppearance() { updateAppearance() }
-
-    override func updateTrackingAreas() {
-        if let hoverTracking { removeTrackingArea(hoverTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverTracking = area
-        super.updateTrackingAreas()
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        updateAppearance()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        updateAppearance()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        isBordered = false
-        imagePosition = .imageOnly
-        wantsLayer = true
-        layer?.cornerRadius = 15
-        layer?.backgroundColor = isHovered ? NSColor.systemRed.withAlphaComponent(0.16).cgColor : NSColor.clear.cgColor
-        contentTintColor = isHovered ? .systemRed : .secondaryLabelColor
-    }
 }

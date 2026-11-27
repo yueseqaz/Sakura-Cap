@@ -19,19 +19,40 @@ final class AudioEditorPresenter {
 
 struct AudioEditorView: View {
     @ObservedObject var model: WorkbenchViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            AudioWaveform(model: model)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 110, maxHeight: 160)
+            ZStack {
+                AudioWaveform(model: model)
+                if model.duration <= 0 {
+                    VStack(spacing: 6) {
+                        if let status = model.status {
+                            Text(status)
+                                .font(SettingsAppearance.detailFont)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在加载音频…"))
+                                .font(SettingsAppearance.detailFont)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(12)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 110, maxHeight: 160)
             Divider()
             AudioTimeline(model: model)
                 .frame(maxWidth: .infinity, minHeight: timelineMinHeight)
             Divider()
             inspector
+                .animation(Motion.quick(reduceMotion), value: model.selection)
         }
         .background(SettingsAppearance.color(SettingsAppearance.canvas))
         .tint(SettingsAppearance.color(SettingsAppearance.accent))
@@ -54,16 +75,19 @@ struct AudioEditorView: View {
                 .buttonStyle(.bordered).disabled(!model.canSplit).help(L("在播放头处分割 S"))
             Divider().frame(height: 20)
             Button { model.togglePlay() } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").frame(width: 18)
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    .frame(width: 18)
+                    .symbolReplaceTransition()
             }
             .buttonStyle(.bordered).help(L("播放 / 暂停 空格"))
             Text(CompletionNotifier.format(model.currentTime)).monospacedDigit()
             Text("/").foregroundStyle(.secondary)
             Text(CompletionNotifier.format(model.timelineDuration)).monospacedDigit().foregroundStyle(.secondary)
             Spacer()
-            if model.isExporting { ProgressView().controlSize(.small) }
+            if model.isExporting { ProgressView().controlSize(.small).transition(.opacity) }
             if let status = model.status {
                 Text(status).font(SettingsAppearance.detailFont).foregroundStyle(.secondary).lineLimit(1)
+                    .transition(.opacity)
             }
             Button(L("导出")) { model.exportTapped() }
                 .buttonStyle(.borderedProminent)
@@ -141,9 +165,12 @@ struct AudioEditorView: View {
                         Menu(L("在播放头添加音量段")) {
                             ForEach(Array((model.media?.audioTracks ?? []).enumerated()), id: \.offset) { index, track in
                                 Button(track.title) {
+                                    let start = min(model.currentTime, max(0, model.duration - 0.5))
+                                    let end = min(model.duration, start + 3)
+                                    guard end - start >= 0.2 else { return }
                                     model.createGainRange(laneIndex: index,
-                                                          timelineStart: model.currentTime,
-                                                          timelineEnd: min(model.duration, model.currentTime + 3))
+                                                          timelineStart: start,
+                                                          timelineEnd: end)
                                 }
                             }
                         }
@@ -191,8 +218,11 @@ struct AudioEditorView: View {
         HStack(spacing: 6) {
             Text(L("音量")).font(SettingsAppearance.detailFont)
             Slider(value: Binding(get: { gain.volume }, set: { model.setGainVolume($0, id: id) }), in: 0...1)
-                .frame(width: 140)
-            Text("\(Int(gain.volume * 100))%").font(SettingsAppearance.detailFont).frame(width: 40)
+                .controlSize(.small).frame(width: 110)
+            Text("\(Int(gain.volume * 100))%")
+                .monospacedDigit()
+                .font(SettingsAppearance.detailFont)
+                .frame(width: 40, alignment: .trailing)
         }
     }
 

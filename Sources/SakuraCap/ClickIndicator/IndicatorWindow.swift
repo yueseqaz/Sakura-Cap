@@ -94,18 +94,23 @@ final class IndicatorContentView: NSView {
         arrow.shadowOffset = .zero
         layer.addSublayer(arrow)
 
-        // 轻微「弹出」后淡出
-        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [0.82, 1.0, 1.06, 1.0]
-        pop.keyTimes = [0.0, 0.45, 0.72, 1.0]
-        pop.duration = min(0.3, duration)
-        pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        arrow.add(pop, forKey: "pop")
+        // 轻微「弹出」后淡出（遵循系统减少动态效果）
+        if !Motion.reduceMotion {
+            let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+            pop.values = [0.84, 1.04, 1.0]
+            pop.keyTimes = [0.0, 0.55, 1.0]
+            pop.duration = min(0.24, duration * 0.7)
+            pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            arrow.add(pop, forKey: "pop")
+        }
 
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1.0
         fade.toValue = 0.0
-        fade.duration = duration
+        let hold = duration * 0.25
+        fade.beginTime = CACurrentMediaTime() + hold
+        fade.duration = max(0.12, duration - hold)
+        fade.fillMode = .backwards
         fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
         arrow.add(fade, forKey: "fade")
         arrow.opacity = 0
@@ -113,10 +118,10 @@ final class IndicatorContentView: NSView {
         CATransaction.commit()
     }
 
-    /// 尖端恰好位于视图中心（即点击点）、指向右下方的箭头
+    /// 尖端恰好位于视图中心（即点击点）、指向右下方的箭头（非翻转坐标中向下为负 Y）
     private static func arrowPath(bounds: CGRect) -> CGPath {
         let length = min(bounds.width, bounds.height) * 0.58
-        let angle = CGFloat.pi / 4
+        let angle = -CGFloat.pi / 4
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         // 使尖端 (u=0.34) 落在中心点
         let origin = CGPoint(x: center.x - cos(angle) * length * 0.34,

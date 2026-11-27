@@ -31,10 +31,24 @@ final class CameraPiP: ObservableObject {
     private let frameQueue = DispatchQueue(label: "com.sakura.sakuracap.camera.frames")
     private var window: CameraPiPWindow?
     private var cancellables = Set<AnyCancellable>()
+    private var sessionObserver: NSObjectProtocol?
+    private var moveObserver: NSObjectProtocol?
+    private var userMovedWindow = false
+    private var isProgrammaticFrame = false
     private weak var controller: RecordingController?
     private var configuredDeviceID: String?
 
-    private init() { refreshDevices() }
+    private init() {
+        refreshDevices()
+        sessionObserver = NotificationCenter.default.addObserver(
+            forName: NSNotification.Name.AVCaptureSessionDidStartRunning, object: session, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.applyMirrorOnly()
+                self?.window?.setPreviewReady(true)
+            }
+        }
+    }
 
     /// 系统设置切回来后重新读取权限；设置页通过 ObservableObject 自动刷新状态。
     func refreshPermissionStatus() {
@@ -96,20 +110,40 @@ final class CameraPiP: ObservableObject {
 
     func enlargePreview() {
         previewScale = min(2.5, previewScale * 1.2)
-        if previewEnabled { applyConfiguration() }
+        if previewEnabled { resizePreviewWindow() }
     }
 
     func shrinkPreview() {
         previewScale = max(0.5, previewScale / 1.2)
-        if previewEnabled { applyConfiguration() }
+        if previewEnabled { resizePreviewWindow() }
     }
 
     func resetPreviewSize() {
         previewScale = 1
-        if previewEnabled { applyConfiguration() }
+        if previewEnabled { resizePreviewWindow() }
     }
 
-    /// 画中画上的关闭按钮：关掉并同步关闭设置开关
+    private func resizePreviewWindow() {
+        guard let window, previewEnabled else { return }
+        let screen = NSScreen.screens.first { $0.frame.intersects(window.frame) }
+            ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen else { return }
+        let visible = screen.visibleFrame
+        let width = min(visible.width - 32, min(400, visible.width * 0.42) * previewScale)
+        let size = NSSize(width: width, height: (width * 3.0 / 4.0).rounded())
+        let midX = previewFrameInitialized ? window.frame.midX : visible.midX
+        let midY = previewFrameInitialized ? window.frame.midY : visible.midY
+        let clampedX = min(max(visible.minX + 12, midX - size.width / 2), visible.maxX - size.width - 12)
+        let clampedY = min(max(visible.minY + 12, midY - size.height / 2), visible.maxY - size.height - 12)
+        isProgrammaticFrame = true
+        Motion.setFrame(window, to: NSRect(x: clampedX, y: clampedY, width: size.width, height: size.height),
+                        display: true, animate: true, duration: Motion.fast)
+        isProgrammaticFrame = false
+        previewFrameInitialized = true
+    }
+
+    /// 画中画上的关闭按钮：关掉并同步关闭设置开关（并提示可重新开启）
     func disable() {
         if previewEnabled {
             previewEnabled = false
@@ -118,6 +152,7 @@ final class CameraPiP: ObservableObject {
         }
         AppSettings.shared.cameraPiPEnabled = false
         sync()
+        Toast.show(title: L("已关闭摄像头画中画"), detail: L("可在控制栏或设置中重新开启"))
     }
 
     /// 运行中改动设置（设备 / 大小 / 位置 / 镜像）后调用
@@ -167,12 +202,14 @@ final class CameraPiP: ObservableObject {
         let session = self.session
         sessionQueue.async { if !session.isRunning { session.startRunning() } }
         running = true
-        // 预览层连接在会话起转后才可用，稍后再同步一次镜像
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.applyConfiguration() }
     }
 
     private func stop() {
-        window?.orderOut(nil)
+        userMovedWindow = false
+        window?.setPreviewReady(false)
+        if let window, window.isVisible {
+            Motion.fadeOutWindow(window, duration: Motion.fast)
+        }
         if session.isRunning {
             let session = self.session
             sessionQueue.async { if session.isRunning { session.stopRunning() } }
@@ -206,13 +243,13 @@ final class CameraPiP: ObservableObject {
 
     /// 画中画上的剪刀按钮：把摄像头当前帧送进标注编辑器
     func captureSnapshot() {
-        window?.playCaptureFlash()
-        frameStore.requestFrame { image in
+        frameStore.requestFrame { [weak self] image in
             Task { @MainActor in
                 guard let image else {
                     Toast.show(title: L("摄像头还没有画面"), detail: L("请稍候再试"))
                     return
                 }
+                self?.window?.playCaptureFlash()
                 AnnotationEditorController.shared.open(image: image,
                                                        suggestedName: FileName.make(ext: "png"),
                                                        source: .newCapture)
@@ -244,37 +281,57 @@ final class CameraPiP: ObservableObject {
             let created = CameraPiPWindow(session: session, videoOutput: videoOutput)
             created.onClose = { [weak self] in self?.disable() }
             created.onCapture = { [weak self] in self?.captureSnapshot() }
+            moveObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification, object: created, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isProgrammaticFrame else { return }
+                    self.userMovedWindow = true
+                }
+            }
             window = created
         }
-        window?.orderFrontRegardless()
+        guard let window else { return }
+        if !window.isVisible {
+            window.setPreviewReady(session.isRunning)
+            Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast)
+        }
+    }
+
+    private func applyMirrorOnly() {
+        guard let window else { return }
+        window.setMirrored(previewEnabled ? true : AppSettings.shared.cameraPiPMirror)
     }
 
     private func applyConfiguration() {
         guard let window else { return }
         let settings = AppSettings.shared
         if previewEnabled {
-            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-                ?? NSScreen.main ?? NSScreen.screens.first
-            guard let screen else { return }
-            let visible = screen.visibleFrame
+            window.contentAspectRatio = NSSize(width: 4, height: 3)
             if !previewFrameInitialized {
-                let width = min(400, visible.width * 0.42) * previewScale
-                let size = NSSize(width: width, height: width * 3 / 4)
-                window.setFrame(NSRect(x: visible.midX - size.width / 2,
-                                       y: visible.midY - size.height / 2,
-                                       width: size.width, height: size.height), display: true)
-                previewFrameInitialized = true
+                resizePreviewWindow()
             }
             // Preview is intentionally part of screenshots and recordings.
             window.sharingType = .readOnly
             window.setMirrored(true)
             return
         }
+        window.contentAspectRatio = NSSize(width: 16, height: 9)
         window.sharingType = .readOnly
         let target = RecordingTarget.rect() ?? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
         let width = max(160, target.width * settings.cameraPiPSize / 100)
         let size = NSSize(width: width, height: (width * 9.0 / 16.0).rounded())
-        window.setFrame(Self.frame(size: size, corner: settings.cameraPiPCorner, in: target), display: true)
+        let targetFrame: NSRect
+        if userMovedWindow {
+            let clampedX = min(max(target.minX + 12, window.frame.midX - size.width / 2), target.maxX - size.width - 12)
+            let clampedY = min(max(target.minY + 12, window.frame.midY - size.height / 2), target.maxY - size.height - 12)
+            targetFrame = NSRect(x: clampedX, y: clampedY, width: size.width, height: size.height)
+        } else {
+            targetFrame = Self.frame(size: size, corner: settings.cameraPiPCorner, in: target)
+        }
+        isProgrammaticFrame = true
+        Motion.setFrame(window, to: targetFrame, display: true, animate: window.isVisible, duration: Motion.fast)
+        isProgrammaticFrame = false
         window.setMirrored(settings.cameraPiPMirror)
     }
 
@@ -299,8 +356,9 @@ final class CameraPiP: ObservableObject {
 private final class CameraPiPContentView: NSView {
     var onClose: (() -> Void)?
     var onCapture: (() -> Void)?
-    private let closeButton = NSButton()
-    private let captureButton = NSButton()
+    private let closeButton = HoverIconButton()
+    private let captureButton = HoverIconButton()
+    private let loadingSpinner = NSProgressIndicator()
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -310,38 +368,60 @@ private final class CameraPiPContentView: NSView {
         layer?.cornerRadius = 14
         layer?.masksToBounds = true
 
-        closeButton.isBordered = false
-        closeButton.bezelStyle = .regularSquare
-        closeButton.wantsLayer = true
-        closeButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        closeButton.layer?.cornerRadius = 12
-        let closeSymbol = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("关闭窗口"))
-        closeButton.image = closeSymbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
-        closeButton.contentTintColor = .white
-        closeButton.imagePosition = .imageOnly
-        closeButton.target = self
-        closeButton.action = #selector(handleClose)
-        closeButton.isHidden = true
-        closeButton.autoresizingMask = [.minXMargin, .minYMargin]
-        closeButton.frame = NSRect(x: bounds.width - 8 - 24, y: bounds.height - 8 - 24, width: 24, height: 24)
-        addSubview(closeButton)
+        loadingSpinner.style = .spinning
+        loadingSpinner.controlSize = .small
+        loadingSpinner.appearance = NSAppearance(named: .darkAqua)
+        loadingSpinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        loadingSpinner.frame = NSRect(x: frameRect.midX - 8, y: frameRect.midY - 8, width: 16, height: 16)
+        loadingSpinner.startAnimation(nil)
+        addSubview(loadingSpinner)
 
-        captureButton.isBordered = false
-        captureButton.bezelStyle = .regularSquare
-        captureButton.wantsLayer = true
-        captureButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        captureButton.layer?.cornerRadius = 12
-        let cutSymbol = NSImage(systemSymbolName: "scissors", accessibilityDescription: L("截取摄像头画面"))
-        captureButton.image = cutSymbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
-        captureButton.contentTintColor = .white
-        captureButton.imagePosition = .imageOnly
-        captureButton.toolTip = L("截取摄像头画面")
-        captureButton.target = self
-        captureButton.action = #selector(handleCapture)
-        captureButton.isHidden = true
-        captureButton.autoresizingMask = [.minXMargin, .minYMargin]
-        captureButton.frame = NSRect(x: bounds.width - 8 - 24 - 6 - 24, y: bounds.height - 8 - 24, width: 24, height: 24)
-        addSubview(captureButton)
+        configureOverlayButton(closeButton,
+                               symbol: "xmark",
+                               toolTip: L("关闭窗口"),
+                               frame: NSRect(x: bounds.width - 8 - 24, y: bounds.height - 8 - 24, width: 24, height: 24),
+                               action: #selector(handleClose))
+
+        configureOverlayButton(captureButton,
+                               symbol: "scissors",
+                               toolTip: L("截取摄像头画面"),
+                               frame: NSRect(x: bounds.width - 8 - 24 - 6 - 24, y: bounds.height - 8 - 24, width: 24, height: 24),
+                               action: #selector(handleCapture))
+    }
+
+    private func configureOverlayButton(_ button: HoverIconButton,
+                                        symbol: String,
+                                        toolTip: String,
+                                        frame: NSRect,
+                                        action: Selector) {
+        button.frame = frame
+        button.cornerRadius = 12
+        button.showsActiveBorder = false
+        button.hoverFillColor = NSColor.black.withAlphaComponent(0.72)
+        button.pressFillColor = NSColor.black.withAlphaComponent(0.88)
+        button.inactiveTintColor = .white
+        button.wantsLayer = true
+        button.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        button.toolTip = toolTip
+        button.setAccessibilityLabel(toolTip)
+        button.imagePosition = .imageOnly
+        button.target = self
+        button.action = action
+        button.alphaValue = 0
+        button.autoresizingMask = [.minXMargin, .minYMargin]
+        addSubview(button)
+    }
+
+    func setPreviewReady(_ ready: Bool) {
+        if ready {
+            loadingSpinner.stopAnimation(nil)
+            loadingSpinner.isHidden = true
+        } else {
+            loadingSpinner.isHidden = false
+            loadingSpinner.startAnimation(nil)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -353,9 +433,9 @@ private final class CameraPiPContentView: NSView {
         onCapture?()
     }
 
-    /// 截取时的白色闪光反馈（拍照效果）
+    /// 截取时的白色闪光反馈（遵循减少动态效果）
     func playCaptureFlash() {
-        guard let container = layer else { return }
+        guard !Motion.reduceMotion, let container = layer else { return }
         let flash = CALayer()
         flash.backgroundColor = NSColor.white.cgColor
         flash.frame = bounds
@@ -381,12 +461,25 @@ private final class CameraPiPContentView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        closeButton.isHidden = false
-        captureButton.isHidden = false
+        setControlsVisible(true)
     }
     override func mouseExited(with event: NSEvent) {
-        closeButton.isHidden = true
-        captureButton.isHidden = true
+        setControlsVisible(false)
+    }
+
+    private func setControlsVisible(_ visible: Bool) {
+        let target: CGFloat = visible ? 1 : 0
+        if Motion.reduceMotion {
+            closeButton.alphaValue = target
+            captureButton.alphaValue = target
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.fast
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            closeButton.animator().alphaValue = target
+            captureButton.animator().alphaValue = target
+        }
     }
 }
 
@@ -415,6 +508,7 @@ private final class CameraPiPWindow: NSWindow {
     }
 
     func playCaptureFlash() { content.playCaptureFlash() }
+    func setPreviewReady(_ ready: Bool) { content.setPreviewReady(ready) }
 
     private let videoOutput: AVCaptureVideoDataOutput
 

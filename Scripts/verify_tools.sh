@@ -6,13 +6,15 @@ trap 'rm -rf "$TEMP_DIR"' EXIT
 swift build --product SakuraWebP
 BIN_DIR="$(swift build --show-bin-path)"
 swiftc -parse-as-library -framework SwiftUI -I ThirdParty/libwebp/include \
+    Sources/SakuraCap/UI/Motion.swift \
+    Sources/SakuraCap/UI/SettingsAppearance.swift \
     Sources/SakuraCap/Platform/WindowPresentation.swift \
     Sources/SakuraCap/UI/ImageConvertWindow.swift \
     Sources/SakuraCap/UI/ColorPickerOverlay.swift \
-    Sources/SakuraCap/Support/ImageConversion.swift \
-    Sources/SakuraCap/Platform/ScreenCoordinateKit.swift \
+    Sources/SakuraCapCore/ImageConversion.swift \
+    Sources/SakuraCapCore/ScreenCoordinateKit.swift \
     Sources/SakuraCap/Platform/PermissionCenter.swift \
-    Sources/SakuraCap/Support/Logger.swift \
+    Sources/SakuraCapCore/Logger.swift \
     Scripts/verify_tools.swift "$BIN_DIR/libSakuraWebP.a" -o "$TEMP_DIR/verify-tools"
 for language in zh en; do
     completion="$TEMP_DIR/completed-$language"

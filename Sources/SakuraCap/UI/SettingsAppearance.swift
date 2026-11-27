@@ -51,15 +51,32 @@ enum SettingsAppearance {
     /// standalone icon buttons.  A light selection surface keeps a vertical
     /// rail from turning into a column of saturated blue pills while still
     /// making the active tool unambiguous.
+    @MainActor
     static func setToolActive(_ button: NSButton, _ active: Bool, inactiveColor: NSColor = text) {
+        if let hoverButton = button as? HoverIconButton {
+            hoverButton.inactiveTintColor = inactiveColor
+            hoverButton.isActiveState = active
+            return
+        }
         button.wantsLayer = true
         button.isBordered = false
         button.layer?.cornerRadius = controlRadius
         button.layer?.masksToBounds = true
-        button.layer?.backgroundColor = active ? selection.cgColor : NSColor.clear.cgColor
-        button.layer?.borderWidth = active ? borderWidth : 0
-        button.layer?.borderColor = active ? focus.withAlphaComponent(0.32).cgColor : nil
-        button.contentTintColor = active ? focus : inactiveColor
+        let apply = {
+            button.layer?.backgroundColor = active ? selection.cgColor : NSColor.clear.cgColor
+            button.layer?.borderWidth = active ? borderWidth : 0
+            button.layer?.borderColor = active ? focus.withAlphaComponent(0.32).cgColor : nil
+            button.contentTintColor = active ? focus : inactiveColor
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            apply()
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                context.allowsImplicitAnimation = true
+                apply()
+            }
+        }
     }
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> NSColor {
@@ -73,9 +90,18 @@ enum SettingsAppearance {
 }
 
 struct PrimaryActionButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
     func makeBody(configuration: Configuration) -> some View {
+        PrimaryActionButtonBody(configuration: configuration)
+    }
+}
+
+private struct PrimaryActionButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @StateObject private var hover = HoverState()
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         configuration.label
             .font(SettingsAppearance.bodyFont.weight(.medium))
             .foregroundStyle(isEnabled ? Color.white : SettingsAppearance.color(SettingsAppearance.secondary))
@@ -83,7 +109,12 @@ struct PrimaryActionButtonStyle: ButtonStyle {
             .frame(minHeight: SettingsAppearance.rowHeight)
             .background(RoundedRectangle(cornerRadius: 6)
                 .fill(SettingsAppearance.color(isEnabled ? SettingsAppearance.focus : SettingsAppearance.control)))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .brightness(isEnabled && hover.isHovered && !configuration.isPressed ? 0.05 : 0)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(!reduceMotion && configuration.isPressed && isEnabled ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hover.isHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
+            .onHover { hover.isHovered = $0 }
     }
 }
 
@@ -123,19 +154,38 @@ final class AppearanceSurfaceView: NSView {
 }
 
 struct SettingsButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
     func makeBody(configuration: Configuration) -> some View {
+        SettingsButtonBody(configuration: configuration)
+    }
+}
+
+private struct SettingsButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    @StateObject private var hover = HoverState()
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         configuration.label
             .font(SettingsAppearance.bodyFont)
             .foregroundStyle(SettingsAppearance.color(isEnabled ? SettingsAppearance.text : SettingsAppearance.secondary))
             .padding(.horizontal, 10)
             .frame(minHeight: SettingsAppearance.rowHeight)
             .background(RoundedRectangle(cornerRadius: SettingsAppearance.controlRadius)
-                .fill(SettingsAppearance.color(configuration.isPressed ? SettingsAppearance.pressed :
-                    SettingsAppearance.control)))
+                .fill(SettingsAppearance.color(backgroundColor(pressed: configuration.isPressed))))
             .overlay(RoundedRectangle(cornerRadius: SettingsAppearance.controlRadius)
-                .strokeBorder(SettingsAppearance.color(SettingsAppearance.border), lineWidth: SettingsAppearance.borderWidth))
+                .strokeBorder(SettingsAppearance.color(hover.isHovered && isEnabled ? SettingsAppearance.focus.withAlphaComponent(0.45) : SettingsAppearance.border),
+                              lineWidth: SettingsAppearance.borderWidth))
+            .scaleEffect(!reduceMotion && configuration.isPressed && isEnabled ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hover.isHovered)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
+            .onHover { hover.isHovered = $0 }
+    }
+
+    private func backgroundColor(pressed: Bool) -> NSColor {
+        if pressed && isEnabled { return SettingsAppearance.pressed }
+        if hover.isHovered && isEnabled { return SettingsAppearance.sidebar }
+        return SettingsAppearance.control
     }
 }
 
@@ -143,19 +193,40 @@ struct SettingsNavigationStyle: ButtonStyle {
     let selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
+        SettingsNavigationBody(configuration: configuration, selected: selected)
+    }
+}
+
+private struct SettingsNavigationBody: View {
+    let configuration: ButtonStyleConfiguration
+    let selected: Bool
+    @StateObject private var hover = HoverState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         configuration.label
             .font(SettingsAppearance.bodyFont.weight(selected ? .semibold : .regular))
             .foregroundStyle(SettingsAppearance.color(selected ? SettingsAppearance.accentText : SettingsAppearance.text))
             .padding(.horizontal, 10)
             .frame(height: 36)
             .background(RoundedRectangle(cornerRadius: SettingsAppearance.controlRadius)
-                .fill(SettingsAppearance.color(configuration.isPressed ? SettingsAppearance.selectionPressed :
-                    (selected ? SettingsAppearance.selection : SettingsAppearance.sidebar))))
+                .fill(SettingsAppearance.color(backgroundColor(pressed: configuration.isPressed))))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hover.isHovered)
+            .onHover { hover.isHovered = $0 }
+    }
+
+    private func backgroundColor(pressed: Bool) -> NSColor {
+        if pressed { return SettingsAppearance.selectionPressed }
+        if selected { return SettingsAppearance.selection }
+        if hover.isHovered { return SettingsAppearance.control }
+        return SettingsAppearance.sidebar
     }
 }
 
 struct SettingsFieldStyle: TextFieldStyle {
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func _body(configuration: TextField<Self._Label>) -> some View {
         configuration
@@ -168,6 +239,7 @@ struct SettingsFieldStyle: TextFieldStyle {
                 .fill(SettingsAppearance.color(SettingsAppearance.canvas)))
             .overlay(RoundedRectangle(cornerRadius: SettingsAppearance.controlRadius)
                 .strokeBorder(SettingsAppearance.color(focused ? SettingsAppearance.focus : SettingsAppearance.border),
-                              lineWidth: SettingsAppearance.borderWidth))
+                              lineWidth: focused ? 1 : SettingsAppearance.borderWidth))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: focused)
     }
 }

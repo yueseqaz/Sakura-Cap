@@ -53,6 +53,10 @@ final class StatusItemController: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshIcon() }
             .store(in: &cancellables)
+        AudioRecorderController.shared.$state
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshIcon() }
+            .store(in: &cancellables)
         // The recording HUD already shows elapsed time. Keep the status item icon-only
         // so its title never collides with the icon in the menu bar.
         item.length = NSStatusItem.squareLength
@@ -88,8 +92,14 @@ final class StatusItemController: NSObject {
         } else {
             let shot = NSMenuItem(title: L("截屏"), action: nil, keyEquivalent: "")
             let shotMenu = NSMenu()
-            shotMenu.addItem(makeItem(L("全屏截图"), #selector(screenshotDisplay)))
-            shotMenu.addItem(makeItem(L("区域截图"), #selector(screenshotRegion)))
+            if AppSettings.shared.screenshotAnnotationMode == .inline {
+                // 原地标注没有独立的「整屏」入口：触发后一律先框选，
+                // 整屏是选区态里的手势（双击 / ⌘A）。
+                shotMenu.addItem(makeItem(L("截图（框选）…"), #selector(screenshotRegion)))
+            } else {
+                shotMenu.addItem(makeItem(L("全屏截图"), #selector(screenshotDisplay)))
+                shotMenu.addItem(makeItem(L("区域截图"), #selector(screenshotRegion)))
+            }
             shotMenu.addItem(makeItem(L("窗口截图…"), #selector(screenshotWindow)))
             shotMenu.addItem(makeItem(L("识别文字（OCR）"), #selector(ocrRegion)))
             shotMenu.addItem(makeItem(L("识别二维码"), #selector(qrRegion)))
@@ -219,7 +229,15 @@ final class StatusItemController: NSObject {
         beginSelection(.displayOnly)
     }
     func recordRegionSelection() { beginSelection(.regionOnly) }
-    func screenshotFullScreen() { beginSelection(.displayOnly, purpose: .screenshot) }
+    func screenshotFullScreen() {
+        // 原地标注模式下「全屏截图」也先进入框选（整屏用双击 / ⌘A），
+        // 避免两个入口在原地模式里变成同名同义的两条菜单。
+        if AppSettings.shared.screenshotAnnotationMode == .inline {
+            screenshotRegionSelection()
+            return
+        }
+        beginSelection(.displayOnly, purpose: .screenshot)
+    }
     func screenshotRegionSelection() { beginSelection(.regionOnly, purpose: .screenshot) }
     func screenshotWindowSelection() { startWindowScreenshot() }
     func recognizeText() { beginSelection(.regionOnly, purpose: .ocr) }
@@ -251,7 +269,7 @@ final class StatusItemController: NSObject {
                 return
             }
             guard PermissionCenter.screenCaptureGranted() else {
-                PermissionCenter.openScreenCaptureSettings()
+                showScreenCapturePermissionAlert()
                 return
             }
             WindowCaptureStore.shared.clear()
@@ -270,7 +288,7 @@ final class StatusItemController: NSObject {
                 return
             }
             guard PermissionCenter.screenCaptureGranted() else {
-                PermissionCenter.openScreenCaptureSettings()
+                showScreenCapturePermissionAlert()
                 return
             }
             WindowCaptureStore.shared.clear()
@@ -292,18 +310,13 @@ final class StatusItemController: NSObject {
     private func beginSelection(_ intent: SelectionIntent, purpose: SelectionPurpose = .record) {
         Task { @MainActor in
             guard PermissionCenter.screenCaptureGranted() else {
-                PermissionCenter.openScreenCaptureSettings()
-                let alert = NSAlert()
-                alert.messageText = L("需要「屏幕录制」权限")
-                alert.informativeText = L("请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 Sakura-Cap，然后重新开始录制。")
-                alert.addButton(withTitle: L("好"))
-                runModalAlert(alert)
+                showScreenCapturePermissionAlert()
                 return
             }
             // 刷新显示器列表（同时验证权限有效），再进入对应的选择层
             _ = try? await DisplayCatalog.shared.refresh()
             if purpose == .screenshot, AppSettings.shared.screenshotAnnotationMode == .inline {
-                await InlineScreenshotController.shared.begin(intent)
+                await InlineScreenshotController.shared.begin()
                 return
             }
             SelectionController.shared.begin(intent, purpose: purpose,
@@ -341,7 +354,30 @@ final class StatusItemController: NSObject {
             }
         }
     }
-    @objc private func menuQuit() { NSApp.terminate(nil) }
+    private func showScreenCapturePermissionAlert() {
+        let alert = NSAlert()
+        alert.messageText = L("需要「屏幕录制」权限")
+        alert.informativeText = L("请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 Sakura-Cap，然后重新开始录制。")
+        alert.addButton(withTitle: L("打开设置"))
+        alert.addButton(withTitle: L("取消"))
+        if runModalAlert(alert) == .alertFirstButtonReturn {
+            PermissionCenter.openScreenCaptureSettings()
+        }
+    }
+
+    @objc private func menuQuit() {
+        if controller.isBusy || AudioRecorderController.shared.isBusy {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("正在录制中，确定退出吗？")
+            alert.informativeText = L("退出将中断当前录制并可能丢失未保存内容。")
+            alert.addButton(withTitle: L("继续录制"))
+            let quitButton = alert.addButton(withTitle: L("仍要退出"))
+            quitButton.hasDestructiveAction = true
+            guard runModalAlert(alert) == .alertSecondButtonReturn else { return }
+        }
+        NSApp.terminate(nil)
+    }
 
     // MARK: - 设置窗口
 
@@ -378,13 +414,28 @@ final class StatusItemController: NSObject {
 
     private func refreshIcon() {
         guard let button = item.button else { return }
-        // 彩色轮换只在录制中生效；任何其它状态先停掉轮换定时器
-        if controller.state != .recording || controller.isPaused { stopRainbowIcon() }
+        let audioState = AudioRecorderController.shared.state
+        let isRecordingVideo = controller.state == .recording && !controller.isPaused
+        let isRecordingAudio = audioState == .recording
+        // 彩色轮换只在活跃录制且未开启减少动态效果时生效
+        if (!isRecordingVideo && !isRecordingAudio) || Motion.reduceMotion {
+            stopRainbowIcon()
+        }
         switch controller.state {
         case .idle:
             RegionFrameOverlay.shared.hide()
             button.contentTintColor = nil
-            button.image = baseIcon(tint: .systemYellow)
+            if audioState == .recording {
+                if Motion.reduceMotion {
+                    button.image = baseIcon(tint: .systemRed)
+                } else {
+                    startRainbowIcon()
+                }
+            } else if audioState == .paused {
+                button.image = baseIcon(tint: .systemOrange)
+            } else {
+                button.image = baseIcon(tint: .systemYellow)
+            }
             button.title = ""
         case .ready:
             // 已选定范围、待用户确认开始
@@ -393,14 +444,17 @@ final class StatusItemController: NSObject {
             button.title = ""
         case .preparing, .countdown:
             button.contentTintColor = nil
-            button.image = baseIcon(tint: .systemOrange)
+            button.image = baseIcon(tint: .systemBlue)
         case .finalizing:
             button.contentTintColor = nil
-            button.image = baseIcon(tint: .systemOrange)
+            button.image = baseIcon(tint: .secondaryLabelColor)
         case .recording:
             if controller.isPaused {
                 button.contentTintColor = nil
                 button.image = baseIcon(tint: .systemOrange)
+            } else if Motion.reduceMotion {
+                button.contentTintColor = nil
+                button.image = baseIcon(tint: .systemRed)
             } else {
                 startRainbowIcon()
             }

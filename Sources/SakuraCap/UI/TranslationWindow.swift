@@ -5,11 +5,22 @@ import SwiftUI
 /// 翻译执行统一走 translate()，调用方不再各自内联服务逻辑。
 @MainActor
 final class TranslationViewModel: ObservableObject {
-    @Published var original = "" { didSet { translation = ""; error = nil } }
+    @Published var original = "" {
+        didSet {
+            guard original != oldValue else { return }
+            translateTask?.cancel()
+            translateTask = nil
+            isLoading = false
+            translation = ""
+            error = nil
+        }
+    }
     @Published var translation = ""
     @Published var isLoading = false
     @Published var error: String?
     var onClose: (() -> Void)?
+    private var translateTask: Task<Void, Never>?
+    private var requestGeneration: UInt64 = 0
 
     /// 预填原文并可选立即翻译（OCR 流程用）
     convenience init(original: String, autoTranslate: Bool) {
@@ -29,21 +40,40 @@ final class TranslationViewModel: ObservableObject {
         }
     }
 
+    func cancelTranslation() {
+        translateTask?.cancel()
+        translateTask = nil
+        isLoading = false
+    }
+
     /// 统一的翻译执行入口：设置里的服务商 / 模型 / 语言 / 风格
     func translate() {
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isLoading else { return }
+        guard !text.isEmpty else { return }
+        translateTask?.cancel()
+        requestGeneration &+= 1
+        let gen = requestGeneration
         let config = AppSettings.shared.translationConfig
         isLoading = true
         error = nil
         translation = ""
-        Task {
-            do {
-                translation = try await TranslationService.translate(text, config: config)
-            } catch {
-                self.error = error.localizedDescription
+        translateTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.requestGeneration == gen {
+                    self?.isLoading = false
+                    self?.translateTask = nil
+                }
             }
-            isLoading = false
+            do {
+                let output = try await TranslationService.translate(text, config: config)
+                guard !Task.isCancelled, self?.requestGeneration == gen else { return }
+                self?.translation = output
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self?.requestGeneration == gen else { return }
+                self?.error = error.localizedDescription
+            }
         }
     }
 }
@@ -104,9 +134,15 @@ final class TranslationPresenter {
     }
 }
 
+private final class TranslationUIState: ObservableObject {
+    @Published var copiedRecently = false
+}
+
 struct TranslationView: View {
     @ObservedObject var model: TranslationViewModel
     @ObservedObject private var settings = AppSettings.shared
+    @StateObject private var ui = TranslationUIState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -129,14 +165,19 @@ struct TranslationView: View {
             HStack {
                 Text(L("原文")).font(.caption).fontWeight(.semibold).foregroundStyle(.secondary)
                 Spacer()
-                Button { model.translate() } label: { Text(L("翻译")) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.isLoading || model.original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if model.isLoading {
+                    Button { model.cancelTranslation() } label: { Text(L("取消")) }
+                } else {
+                    Button { model.translate() } label: { Text(L("翻译")) }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .help(L("翻译") + " (⌘↩)")
+                        .disabled(model.original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             box {
                 // AppKit 文本视图：键入 / 粘贴 / ⌘A 全选（SwiftUI TextEditor 在
                 // CLT 工具链下行为不稳，且 NSTextView 换行与选中行为更可靠）
-                EditableText(text: $model.original, font: NSFont.systemFont(ofSize: 13))
+                EditableText(text: $model.original, font: NSFont.systemFont(ofSize: 13), autoFocus: model.original.isEmpty)
                     .frame(height: 120)
             }
 
@@ -150,15 +191,32 @@ struct TranslationView: View {
                                 Text(L("翻译中…")).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .transition(.opacity)
                         } else if let error = model.error {
-                            Text(error).foregroundStyle(.red).textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(error).foregroundStyle(.red).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack(spacing: 12) {
+                                    Button(L("重试")) { model.translate() }
+                                    Button(L("服务设置")) { StatusItemController.showSettings(section: "translate") }
+                                }
+                                .font(SettingsAppearance.detailFont)
+                            }
+                            .transition(.opacity)
+                        } else if model.translation.isEmpty {
+                            Text(L("译文将显示在这里"))
+                                .foregroundStyle(.tertiary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             Text(model.translation).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .transition(.opacity)
                         }
                     }
                     .padding(2)
+                    .animation(Motion.quick(reduceMotion), value: model.isLoading)
+                    .animation(Motion.quick(reduceMotion), value: model.error)
+                    .animation(Motion.quick(reduceMotion), value: model.translation)
                 }
             }
             .frame(minHeight: 140)
@@ -167,8 +225,14 @@ struct TranslationView: View {
                 Text(providerStatus)
                     .font(SettingsAppearance.detailFont).foregroundStyle(.tertiary)
                 Spacer()
-                Button { copy() } label: { Text(L("复制译文")) }
-                    .disabled(model.translation.isEmpty)
+                Button { copy() } label: {
+                    if ui.copiedRecently {
+                        Label(L("已复制"), systemImage: "checkmark")
+                    } else {
+                        Text(L("复制译文"))
+                    }
+                }
+                .disabled(model.translation.isEmpty)
                 Button { model.onClose?() } label: { Text(L("关闭窗口")) }
                     .keyboardShortcut(.cancelAction)
             }
@@ -196,7 +260,12 @@ struct TranslationView: View {
     private func copy() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(model.translation, forType: .string)
-        Toast.show(title: L("已复制译文"), detail: nil)
+        Toast.showSuccess(title: L("已复制译文"))
+        withAnimation(Motion.quick(reduceMotion)) { ui.copiedRecently = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            withAnimation(Motion.quick(reduceMotion)) { ui.copiedRecently = false }
+        }
     }
 }
 
@@ -205,6 +274,7 @@ struct TranslationView: View {
 struct EditableText: NSViewRepresentable {
     @Binding var text: String
     var font: NSFont = .systemFont(ofSize: 13)
+    var autoFocus: Bool = false
     /// 非空时 ⏎ 直接提交（Shift+⏎ 换行）；nil 保持 ⏎ 换行的原行为
     var onCommit: (() -> Void)? = nil
     var onHeightChange: ((CGFloat) -> Void)? = nil
@@ -306,6 +376,11 @@ struct EditableText: NSViewRepresentable {
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        if autoFocus {
+            DispatchQueue.main.async { [weak textView] in
+                textView?.window?.makeFirstResponder(textView)
+            }
+        }
         return scroll
     }
 

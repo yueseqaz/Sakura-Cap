@@ -1,18 +1,18 @@
 import Foundation
 
 /// The app can keep using the system language, or pin its own language for
-/// the next launch.  AppKit and SwiftUI both resolve NSLocalizedString at
+/// the next launch. AppKit and SwiftUI both resolve NSLocalizedString at
 /// process startup, so changing this preference is intentionally applied on
 /// the next launch instead of partially changing an open window.
-enum AppLanguage: String, CaseIterable, Identifiable {
+public enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case system
     case chinese = "zh-Hans"
     case english = "en"
     case japanese = "ja"
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var label: String {
+    public var label: String {
         switch self {
         case .system: return L("跟随系统")
         case .chinese: return L("简体中文")
@@ -21,7 +21,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
-    func apply(to defaults: UserDefaults) {
+    public func apply(to defaults: UserDefaults) {
         switch self {
         case .system:
             defaults.removeObject(forKey: "AppleLanguages")
@@ -43,4 +43,4 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 /// - 需要显式处理的 `String`（菜单项、弹窗、枚举 `label`、banner 等）用 `L("中文")`。
 ///
 /// 翻译在 `Resources/<lang>.lproj/Localizable.strings`，由 build.sh 打进 .app。
-func L(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+public func L(_ key: String) -> String { NSLocalizedString(key, comment: "") }

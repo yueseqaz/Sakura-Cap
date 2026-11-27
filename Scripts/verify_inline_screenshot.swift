@@ -75,9 +75,11 @@ enum InlineScreenshotChecks {
         return context.makeImage()!
     }
 
-    private static func event(_ type: NSEvent.EventType, _ point: CGPoint, in view: NSView) -> NSEvent {
+    private static func event(_ type: NSEvent.EventType, _ point: CGPoint, in view: NSView,
+                              clickCount: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                          windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                          windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0,
+                          clickCount: clickCount, pressure: 1)!
     }
 
     private static func drag(_ view: InlineScreenshotView, from start: CGPoint, to end: CGPoint) {
@@ -319,8 +321,11 @@ enum InlineScreenshotChecks {
         view.setSelection(CGRect(x: 60, y: 60, width: 40, height: 40))
         let zoomPixels = view.pixelSelection
         tool(.pen)
-        for _ in 0..<9 { tap("缩小"); await refresh("zooming a selection below the cursor inset size") }
-        check(view.selection!.width < 14 && view.pixelSelection == zoomPixels, "Zoom can make an existing selection narrower than the cursor inset")
+        // 原地标注的冻结画面缩到 100% 以下会露出黑边，minZoom 已钳到 1；
+        // 因此这里验证缩小按钮不再收窄选区、也不改截图像素。
+        for _ in 0..<9 { tap("缩小"); await refresh("zooming the frozen desktop below 100%") }
+        check(canvas.zoom >= 1 && view.pixelSelection == zoomPixels,
+              "Zoom-out is clamped at 100% so the frozen desktop never reveals black edges")
         tap("适应")
         for _ in 0..<14 { tap("放大"); await refresh("zooming selection handles outside the screen") }
         check(!view.selection!.intersects(view.bounds) && view.pixelSelection == zoomPixels,
@@ -422,7 +427,7 @@ enum InlineScreenshotChecks {
         canvas.mouseDown(with: event(.leftMouseDown, textPoint, in: canvas))
         let field = canvas.subviews.compactMap { $0 as? NSTextField }.first!
         field.stringValue = "Shared editor actions"
-        let copy = buttons.first { $0.title == L("拷贝") }!
+        let copy = buttons.first { $0.toolTip == L("拷贝") }!
         copy.sendAction(copy.action!, to: copy.target)
         check(canvas.annotations.last?.text == "Shared editor actions", "Independent editor copy commits active text")
         check(canvas.annotations.count == 1, "Independent editor copy commits a focused text field exactly once")
@@ -438,13 +443,29 @@ enum InlineScreenshotChecks {
             (screen, image(width: Int(screen.frame.width * 2), height: Int(screen.frame.height * 2)))
         }
         let screen = screens[0]
-        controller.present(snapshots: snapshots, intent: .displayOnly, pointer: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
+        controller.present(snapshots: snapshots, pointer: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
         check(controller.isActive, "Open a frozen screenshot session")
         for _ in 0..<3 { try? await Task.sleep(nanoseconds: 50_000_000) }
         let overlays = NSApp.windows.filter { $0.isVisible && $0.contentView is InlineScreenshotView }
         check(overlays.count == screens.count, "Freeze every display, including displays with negative origins")
         let view = overlays.first { $0.frame == screen.frame }!.contentView as! InlineScreenshotView
-        check(view.selection == view.bounds, "Full-screen capture starts with the whole target display selected: \(String(describing: view.selection)) vs \(view.bounds), canvas=\(view.canvas.bounds)")
+        check(view.selection == nil,
+              "Inline capture starts by framing a region instead of defaulting to full screen: \(String(describing: view.selection))")
+        check(!NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "inline.tools" },
+              "Annotation toolbar stays hidden until a range is chosen")
+        // 整屏不再是独立入口：双击空白处即选中整屏
+        view.mouseDown(with: event(.leftMouseDown, CGPoint(x: 40, y: 40), in: view, clickCount: 2))
+        view.mouseUp(with: event(.leftMouseUp, CGPoint(x: 40, y: 40), in: view, clickCount: 2))
+        check(view.selection == view.bounds,
+              "Double-click selects the whole frozen display: \(String(describing: view.selection)) vs \(view.bounds)")
+        // 键盘等价手势：⌘A 选整屏
+        view.setSelection(CGRect(x: 60, y: 60, width: 120, height: 90))
+        let commandA = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                        timestamp: 0, windowNumber: view.window!.windowNumber, context: nil,
+                                        characters: "a", charactersIgnoringModifiers: "a",
+                                        isARepeat: false, keyCode: 0)!
+        check(controller.handleKeyDown(commandA) == nil, "⌘A is consumed by the inline session")
+        check(view.selection == view.bounds, "⌘A selects the whole frozen display")
         view.setSelection(CGRect(x: 60, y: 60, width: 360, height: 240))
         let panel = NSApp.windows.first { window in
             window.isVisible && window.identifier?.rawValue == "inline.tools"
@@ -615,7 +636,7 @@ enum InlineScreenshotChecks {
         check(copied.pixelsWide == 720 && copied.pixelsHigh == 480, "Copy exports the selected image at native resolution")
         check(!controller.isActive, "Closing clears the session")
         check(!overlays.contains(where: \.isVisible) && !panel.isVisible && !rail.isVisible && !propertyPanel.isVisible, "Closing removes all overlays and the toolbar")
-        controller.present(snapshots: snapshots, intent: .regionOnly, pointer: .zero)
+        controller.present(snapshots: snapshots, pointer: .zero)
         let fresh = NSApp.windows.compactMap { $0.isVisible ? $0.contentView as? InlineScreenshotView : nil }
         check(fresh.allSatisfy { $0.selection == nil && $0.canvas.annotations.isEmpty }, "Region capture starts fresh, without an editor window")
         let region = fresh[0]

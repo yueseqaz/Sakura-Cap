@@ -39,6 +39,10 @@ rm -rf "$APP_DIR"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp ".build/release/$EXECUTABLE" "$CONTENTS/MacOS/$EXECUTABLE"
 
+# 只裁剪打进 .app 的这份拷贝（省约 5 MB 符号表，运行时用不到）；
+# .build/release/ 里的原件保留完整符号，供崩溃日志符号化（atos）。
+strip -x "$CONTENTS/MacOS/$EXECUTABLE"
+
 # Info.plist：由模板替换占位符生成（改名只需改这里的环境变量）
 sed -e "s/@APP_NAME@/$APP_NAME/g" \
     -e "s/@BUNDLE_ID@/$BUNDLE_ID/g" \

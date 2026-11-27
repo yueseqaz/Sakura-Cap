@@ -10,7 +10,7 @@
 ./Scripts/package_dmg.sh   # 打包已有 .app → build/Sakura-Cap-版本.dmg；不重编译、不重启应用
 ./Scripts/verify_dmg.sh build/Sakura-Cap-版本.dmg  # 挂载、布局、签名及自动更新兼容性回归
 ./clean.sh          # 清理 .build 与 build
-swift Scripts/verify_coordinates.swift   # 坐标换算断言（CLT 无 XCTest，用零依赖脚本）
+bash Scripts/verify_coordinates.sh         # 核心纯逻辑断言（import SakuraCapCore；CLT 无 XCTest，用零依赖脚本）
 bash Scripts/verify_inline_screenshot.sh # 截图标注：设置、工具对齐、选框/缩放/裁剪撤销、像素导出及两种界面生命周期回归
 ./verify.sh [录像.mp4]                    # 用 ffprobe 校验输出文件的分辨率/码率/色彩标注
 ```
@@ -36,7 +36,8 @@ node --check docs/site.js
 ### 截图标注模式
 
 - `AppSettings.screenshotAnnotationMode` 持久化为 `window` / `inline`，未设置时默认 `window`，保留独立标注窗口流程。
-- 菜单和快捷键共用的截图入口仅在原地模式下交给 `InlineScreenshotController`；OCR、翻译、滚动截图、图片文件编辑不变。
+- 菜单和快捷键共用的截图入口仅在原地模式下交给 `InlineScreenshotController`；OCR、翻译、滚动截图、图片文件编辑不变。原地模式没有独立的「全屏截图」入口：`screenshotFullScreen` 也会转为框选，整屏是选区态里的手势（双击空白处或 ⌘A），菜单只保留「截图（框选）…」。
+- 原地模式先捕获所有显示器，再显示冻结覆盖层；一进来不预选任何范围，等用户拖出选框后才出现标注工具栏，避免「默认全屏」的错觉。
 - 原地模式先捕获所有显示器，再显示冻结覆盖层。画布复用 `AnnotationCanvas`，标注保留在整屏图片像素坐标中；调整选框只改变导出范围，不移动标注或重新截图。
 - `调整选区` 用于移动整个选框；边缘及八个控制点始终可拖动。Command-C 复制、Enter / Command-S 保存、Tab 临时隐藏工具、Esc 先取消取色/测量/识别，再退出截图；保存目录对话框取消时返回当前冻结画面，显示器配置变化时结束会话。
 - 原地与独立窗口共用 `AnnotationEditorActions`（取色、测量、OCR/二维码、翻译、AI、上传、复制、保存、定住）。独立窗口的外观和默认入口保持不变。
@@ -44,7 +45,7 @@ node --check docs/site.js
 - 选框持久化为原始图片像素坐标，通过画布变换投影到屏幕，支持缩放/平移。原地裁剪只变更导出区域，并进入画布撤销栈，不破坏冻结底图或移动标注；手动调整选框不进入标注撤销栈。只导出选框内的原始像素与标注，不含遮罩、边框或工具栏。
 - 系统对话框临时隐藏覆盖层并在取消时恢复；AI/翻译结果展示前降低冻结画面层级，保留编辑状态；异步识别在会话关闭或换屏后不再写剪贴板或打开结果。
 
-> 注意：纯 Command Line Tools 工具链下，SwiftUI 的宏（`@State` / `@StateObject`）以及 `AVKit` 的 SwiftUI `VideoPlayer` 都不可用（缺 `SwiftUIMacros` 插件 / `_AVKit_SwiftUI` 元数据会崩）。本项目一律用 AppKit（`NSViewRepresentable`、AppKit 控件、自绘 NSView）与 `@ObservedObject` 承载状态。
+> 注意：纯 Command Line Tools 工具链缺少 `SwiftUIMacros` 插件，SwiftUI 的 `@State` 宏无法展开；`AVKit` 的 SwiftUI `VideoPlayer` 也因缺 `_AVKit_SwiftUI` 元数据会崩。`@StateObject` / `@ObservedObject` 是普通属性包装器，可以正常使用。另注意 SwiftUI 只给 `View` / `ViewModifier` 安装动态属性，`ButtonStyle` 里写 `@State`/`@StateObject` 不会获得存储，需要把样式实现放进一个真正的 `View`（见 `SettingsAppearance.swift` / `Motion.swift`）。本项目 UI 主体一律用 AppKit（`NSViewRepresentable`、AppKit 控件、自绘 NSView），瞬时 SwiftUI 状态用 `@StateObject` 承载。
 
 ## 签名与 TCC 权限
 
@@ -121,7 +122,7 @@ atos -o build/Sakura-Cap.app/Contents/MacOS/SakuraCap -arch arm64 -l <loadAddres
 ## 已知坑与设计对策
 
 1. **ad-hoc 重编译 → TCC 失效**：见上文自签证书方案。
-2. **多套坐标系**（AppKit 左下 / CG 全局左上 / SCK 左上原点，另有像素维度）：全部收口在 `Platform/ScreenCoordinateKit.swift`，配套 `Scripts/verify_coordinates.swift` 断言（脚本是源码公式的复刻，两侧必须同步改；CI 会在每次 push/PR 自动跑它，见 `.github/workflows/ci.yml`）；副屏在主屏左侧时全局原点为负，跨屏运算只在 CG 全局空间进行。
+2. **多套坐标系**（AppKit 左下 / CG 全局左上 / SCK 左上原点，另有像素维度）：全部收口在 `SakuraCapCore/ScreenCoordinateKit.swift`，配套 `Scripts/verify_coordinates.sh` 断言（直接 `import SakuraCapCore` 测试源码实现；CI 会在每次 push/PR 自动跑它，见 `.github/workflows/ci.yml`）；副屏在主屏左侧时全局原点为负，跨屏运算只在 CG 全局空间进行。
 3. **不设置 `sourceRect`**：全屏模式不传 `sourceRect`，区域模式原生采集整屏后由 `StreamSession` 用 Core Image 按像素裁剪 + 缩放，规避不同 macOS 对 `sourceRect` 单位解释的差异。
 4. **`CIContext.render(_:to:)` 不缩放**：它只做 1:1 渲染并裁掉超出部分。裁剪后需把 extent 原点平移回 (0,0)，缩放需显式 `transformed(by:)`，否则画面错位/全黑。
 5. **Retina / 混合 DPI**：输出缓冲用「像素」，按每屏 `pointPixelScale` 独立推导。

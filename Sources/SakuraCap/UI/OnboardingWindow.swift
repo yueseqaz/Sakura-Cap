@@ -11,6 +11,7 @@ final class OnboardingWindowController {
     private var window: NSWindow?
     private var model: OnboardingViewModel?
     private var timer: Timer?
+    private var activeObserver: NSObjectProtocol?
 
     func show() {
         NSApp.activate(ignoringOtherApps: true)
@@ -24,7 +25,10 @@ final class OnboardingWindowController {
             window.isReleasedWhenClosed = false
             window.sharingType = .readOnly
             window.contentView = NSHostingView(rootView: OnboardingView(model: model))
-            model.onFinish = { [weak self] in self?.window?.close() }
+            model.onFinish = { [weak self] in
+                guard let win = self?.window else { return }
+                Motion.fadeOutWindow(win, duration: Motion.fast, close: true)
+            }
             window.center()
             self.model = model
             self.window = window
@@ -36,18 +40,29 @@ final class OnboardingWindowController {
                     self?.stopPolling()
                 }
             }
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model?.refreshPermissions() }
+            }
         }
+        model?.direction = 1
         model?.page = 0
         model?.refreshPermissions()
         startPolling()
-        window?.makeKeyAndOrderFront(nil)
+        if let window {
+            Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
+        }
     }
 
-    /// 轮询权限状态，用户去系统设置授权后回来能自动刷新
+    /// 仅在停留在权限页且应用在前台时轻轮询，避免后台空转
     private func startPolling() {
         stopPolling()
         let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model?.refreshPermissions() }
+            MainActor.assumeIsolated {
+                guard let self, NSApp.isActive, self.model?.page == 1 else { return }
+                self.model?.refreshPermissions()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -62,9 +77,11 @@ final class OnboardingWindowController {
 @MainActor
 final class OnboardingViewModel: ObservableObject {
     @Published var page = 0
+    @Published var direction: Int = 1
     @Published var screenGranted = false
     @Published var micGranted = false
     @Published var inputGranted = false
+    @Published var accessibilityGranted = false
     @Published var cameraGranted = false
 
     let pages = 3
@@ -76,14 +93,32 @@ final class OnboardingViewModel: ObservableObject {
         screenGranted = PermissionCenter.screenCaptureGranted()
         micGranted = AVCaptureDevice.authorizationStatus(for: .audio) != .denied
         inputGranted = PermissionCenter.inputMonitoringGranted()
+        accessibilityGranted = PermissionCenter.accessibilityGranted()
         cameraGranted = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     }
 
-    func next() {
-        if page < pages - 1 { page += 1 } else { finish() }
+    func goTo(_ target: Int) {
+        let clamped = max(0, min(pages - 1, target))
+        guard clamped != page else { return }
+        direction = clamped > page ? 1 : -1
+        page = clamped
     }
 
-    func back() { if page > 0 { page -= 1 } }
+    func next() {
+        if page < pages - 1 {
+            direction = 1
+            page += 1
+        } else {
+            finish()
+        }
+    }
+
+    func back() {
+        if page > 0 {
+            direction = -1
+            page -= 1
+        }
+    }
 
     func finish() {
         AppSettings.shared.hasCompletedOnboarding = true
@@ -93,6 +128,7 @@ final class OnboardingViewModel: ObservableObject {
 
 struct OnboardingView: View {
     @ObservedObject var model: OnboardingViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -103,12 +139,26 @@ struct OnboardingView: View {
                 default: tips
                 }
             }
+            .id(model.page)
+            .transition(pageTransition)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
 
             Divider()
             footer
         }
         .frame(width: 480, height: 480)
+        .animation(Motion.snappy(reduceMotion), value: model.page)
+    }
+
+    private var pageTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        let insertionEdge: Edge = model.direction >= 0 ? .trailing : .leading
+        let removalEdge: Edge = model.direction >= 0 ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
     }
 
     // MARK: - 欢迎
@@ -154,7 +204,7 @@ struct OnboardingView: View {
                           detail: L("录制麦克风声音需要。")) { PermissionCenter.openMicrophoneSettings() }
             permissionRow(L("输入监控"), required: false, granted: model.inputGranted,
                           detail: L("鼠标点击标记 / 键盘按键显示需要。")) { PermissionCenter.openInputMonitoringSettings() }
-            permissionRow(L("辅助功能"), required: false, granted: PermissionCenter.accessibilityGranted(),
+            permissionRow(L("辅助功能"), required: false, granted: model.accessibilityGranted,
                           detail: L("长截图自动滚动需要。")) { PermissionCenter.authorizeAccessibility() }
             permissionRow(L("摄像头"), required: false, granted: model.cameraGranted,
                           detail: L("摄像头画中画需要。")) { PermissionCenter.openCameraSettings() }
@@ -173,6 +223,8 @@ struct OnboardingView: View {
             Image(systemName: granted ? "checkmark.circle.fill" : (required ? "exclamationmark.triangle.fill" : "circle.dashed"))
                 .foregroundStyle(granted ? Color.green : (required ? Color.orange : Color.secondary))
                 .font(.system(size: 16))
+                .symbolReplaceTransition(reduceMotion: reduceMotion)
+                .animation(Motion.quick(reduceMotion), value: granted)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(name).font(.callout).fontWeight(.medium)
@@ -228,17 +280,28 @@ struct OnboardingView: View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 ForEach(0..<model.pages, id: \.self) { i in
-                    Circle()
-                        .fill(i == model.page ? Color.pink : Color.secondary.opacity(0.3))
-                        .frame(width: 7, height: 7)
+                    Button {
+                        withAnimation(Motion.snappy(reduceMotion)) {
+                            model.goTo(i)
+                        }
+                    } label: {
+                        Capsule()
+                            .fill(i == model.page ? Color.pink : Color.secondary.opacity(0.3))
+                            .frame(width: i == model.page ? 16 : 7, height: 7)
+                    }
+                    .buttonStyle(.plain)
+                    .animation(Motion.snappy(reduceMotion), value: model.page)
                 }
             }
             Spacer()
             if model.page > 0 {
-                Button { model.back() } label: { Text(L("上一步")) }
+                Button {
+                    withAnimation(Motion.snappy(reduceMotion)) { model.back() }
+                } label: { Text(L("上一步")) }
+                    .transition(.opacity)
             }
             Button {
-                model.next()
+                withAnimation(Motion.snappy(reduceMotion)) { model.next() }
             } label: {
                 Text(model.page == model.pages - 1 ? L("完成") : L("下一步"))
             }

@@ -3,7 +3,7 @@ import CoreGraphics
 import ImageIO
 import CWebP
 
-enum ImageOutputFormat: String, CaseIterable, Sendable {
+public enum ImageOutputFormat: String, CaseIterable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
     case heic = "public.heic"
@@ -14,12 +14,12 @@ enum ImageOutputFormat: String, CaseIterable, Sendable {
     case avif = "public.avif"
     case webp = "org.webmproject.webp"
 
-    static var available: [Self] {
+    public static var available: [Self] {
         let supported = Set(CGImageDestinationCopyTypeIdentifiers() as! [String])
         return allCases.filter { $0 == .webp || supported.contains($0.rawValue) }
     }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .jpeg2000: return "JPEG 2000"
         case .webp: return "WebP"
@@ -27,7 +27,7 @@ enum ImageOutputFormat: String, CaseIterable, Sendable {
         }
     }
 
-    var pathExtension: String {
+    public var pathExtension: String {
         switch self {
         case .jpeg: return "jpg"
         case .jpeg2000: return "jp2"
@@ -35,36 +35,48 @@ enum ImageOutputFormat: String, CaseIterable, Sendable {
         }
     }
 
-    var supportsQuality: Bool {
+    public var supportsQuality: Bool {
         switch self {
         case .jpeg, .heic, .jpeg2000, .avif, .webp: return true
         default: return false
         }
     }
 
-    var requiresOpaqueImage: Bool { self == .jpeg || self == .bmp }
+    public var requiresOpaqueImage: Bool { self == .jpeg || self == .bmp }
 
-    var supportsCompressionQuality: Bool { supportsQuality || self == .png || self == .tiff }
+    public var supportsCompressionQuality: Bool { supportsQuality || self == .png || self == .tiff }
 }
 
-struct ImageConversionOptions: Sendable, Equatable {
+public struct ImageConversionOptions: Sendable, Equatable {
     // nil keeps the source format; nil quality skips intentional quality reduction.
-    var format: ImageOutputFormat?
-    var quality: Double?
+    public var format: ImageOutputFormat?
+    public var quality: Double?
+
+    public init(format: ImageOutputFormat? = nil, quality: Double? = nil) {
+        self.format = format
+        self.quality = quality
+    }
 }
 
-struct ImageConversionPreview: Sendable {
-    let byteCount: Int
-    let thumbnail: Data?
+public struct ImageConversionPreview: Sendable {
+    public let byteCount: Int
+    public let thumbnail: Data?
+
+    public init(byteCount: Int, thumbnail: Data?) {
+        self.byteCount = byteCount
+        self.thumbnail = thumbnail
+    }
 }
 
 /// 预览和导出共用同一编码路径；串行后台执行，不在拖动滑块时阻塞主线程。
-actor ImageConversionWorker {
-    func estimatedSize(source: URL, options: ImageConversionOptions) throws -> Int {
+public actor ImageConversionWorker {
+    public init() {}
+
+    public func estimatedSize(source: URL, options: ImageConversionOptions) throws -> Int {
         try autoreleasepool { try Self.encodedData(source: source, options: options).count }
     }
 
-    func preview(source: URL, options: ImageConversionOptions) throws -> ImageConversionPreview {
+    public func preview(source: URL, options: ImageConversionOptions) throws -> ImageConversionPreview {
         try autoreleasepool {
             let data = try Self.encodedData(source: source, options: options)
             try Task.checkCancellation()
@@ -85,7 +97,7 @@ actor ImageConversionWorker {
         }
     }
 
-    func convert(source: URL, options: ImageConversionOptions) throws -> URL {
+    public func convert(source: URL, options: ImageConversionOptions) throws -> URL {
         try autoreleasepool {
             let data = try Self.encodedData(source: source, options: options)
             let folder = source.deletingLastPathComponent()
@@ -106,7 +118,7 @@ actor ImageConversionWorker {
         }
     }
 
-    static func encodedData(source url: URL, options: ImageConversionOptions) throws -> Data {
+    public static func encodedData(source url: URL, options: ImageConversionOptions) throws -> Data {
         try Task.checkCancellation()
         let original = try Data(contentsOf: url, options: .mappedIfSafe)
         guard let source = CGImageSourceCreateWithData(original as CFData, nil),
@@ -238,10 +250,10 @@ actor ImageConversionWorker {
         }
     }
 
-    enum ConversionError: LocalizedError {
+    public enum ConversionError: LocalizedError {
         case read, write, unsupported, webpDimensions
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .read: return L("无法读取图片")
             case .write: return L("写入文件失败")
