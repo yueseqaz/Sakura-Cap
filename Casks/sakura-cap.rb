@@ -1,6 +1,6 @@
 cask "sakura-cap" do
-  version "3.1.5"
-  sha256 "d28d107c2b096af38d6038069be8d957276d541a0d914acf6ba68f42a45f631d"
+  version "3.2.0"
+  sha256 "1da3d7f36336b4ab0ac1eeda2d73ec634e1c0aeef2aea36fdaedac47b7da8554"
 
   url "https://github.com/yueseqaz/Sakura-Cap/releases/download/v#{version}/Sakura-Cap-#{version}.dmg"
   name "Sakura-Cap"
