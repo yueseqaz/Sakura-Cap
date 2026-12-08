@@ -11,8 +11,8 @@ members:
   lucide-requirements.txt: Lucide 矢量生成器的 Python 依赖版本。
   make_default_icon.swift: 绘制默认应用图标。
   package_dmg.sh: 将已签名应用组装为 DMG 并生成摘要。
-  verify_chat_appearance.sh: 编译并运行聊天、外观与全屏回归。
-  verify_chat_appearance.swift: 普通窗口、聊天滚动与媒体全屏断言。
+  verify_chat_appearance.sh: 编译并运行聊天、外观、全屏与工作台回归。
+  verify_chat_appearance.swift: 综合界面回归入口，断言窗口、聊天和媒体全屏。
   verify_coordinates.sh: 编译核心库并运行坐标回归。
   verify_coordinates.swift: 坐标、本地化、滚动匹配与更新元数据断言。
   verify_dmg.sh: 挂载并校验安装包、签名与更新流程。
@@ -30,4 +30,5 @@ members:
   verify_website.py: 官网双语结构、链接与图片元数据校验。
   verify_window_presentation.sh: 编译并运行窗口呈现回归。
   verify_window_presentation.swift: 矢量绘制、状态着色、窗口层级与模态断言。
+  verify_workbench.swift: 水印撤销、编码视频、MiMo 响应、缓存及设置隔离断言。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

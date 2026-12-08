@@ -40,7 +40,7 @@ jobs:
       - name: Image stitching regressions
         run: bash Scripts/verify_image_stitch.sh
 
-      - name: Chat scrolling, appearance and fullscreen regressions
+      - name: Chat, appearance, fullscreen and workbench regressions
         run: bash Scripts/verify_chat_appearance.sh
 
       - name: In-place screenshot regressions

@@ -1,3 +1,7 @@
+// [INPUT]: 依赖生产界面、窗口策略与 WorkbenchChecks 回归组。
+// [OUTPUT]: 验证聊天滚动、窗口外观、全屏与工作台媒体链路。
+// [POS]: 综合原生回归的 AppKit 入口。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVKit
 import SwiftUI
@@ -33,7 +37,9 @@ enum ChatAppearanceChecks {
             await verifyFullscreen()
             await verifyStreamingFollow()
             await verifyChat()
-            let result = "Chat / appearance / fullscreen regressions passed: \(checks) assertions"
+            do { checks += try await WorkbenchChecks.run() }
+            catch { preconditionFailure("Workbench regression failed: \(error)") }
+            let result = "Chat / appearance / fullscreen / workbench regressions passed: \(checks) assertions"
             if let completion = ProcessInfo.processInfo.environment["SAKURA_UI_TEST_COMPLETION"] {
                 try! result.write(toFile: completion, atomically: true, encoding: .utf8)
             }
