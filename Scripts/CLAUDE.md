@@ -13,12 +13,13 @@ members:
   package_dmg.sh: 将已签名应用组装为 DMG 并生成摘要。
   verify_chat_appearance.sh: 编译并运行聊天、外观、全屏与工作台回归。
   verify_chat_appearance.swift: 综合界面回归入口，断言窗口、聊天和媒体全屏。
+  verify_color_palette.swift: 共享选色映射、最近色、连续撤销及水印模式布局断言。
   verify_coordinates.sh: 编译核心库并运行坐标回归。
   verify_coordinates.swift: 坐标、本地化、滚动匹配与更新元数据断言。
   verify_dmg.sh: 挂载并校验安装包、签名与更新流程。
   verify_image_stitch.sh: 编译并运行中英文图片拼接回归。
   verify_image_stitch.swift: 拼接布局、导出与工具窗口断言。
-  verify_inline_screenshot.sh: 编译并运行中英文原地及独立截图回归。
+  verify_inline_screenshot.sh: 编译并运行中英文截图、共享选色与水印回归。
   verify_inline_screenshot.swift: 截图选区、编辑、窗口置顶与会话生命周期断言。
   verify_localization.py: 核对源码文案、翻译键与格式占位符。
   verify_lucide_icons.py: 核对图标来源、资源、版本与原生调用入口。
@@ -30,5 +31,5 @@ members:
   verify_website.py: 官网双语结构、链接与图片元数据校验。
   verify_window_presentation.sh: 编译并运行窗口呈现回归。
   verify_window_presentation.swift: 矢量绘制、状态着色、窗口层级与模态断言。
-  verify_workbench.swift: 水印撤销、编码视频、MiMo 响应、缓存及设置隔离断言。
+  verify_workbench.swift: 水印颜色手势、编码视频、MiMo 协议及设置隔离断言。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

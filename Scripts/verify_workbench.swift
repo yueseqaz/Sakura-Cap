@@ -272,6 +272,20 @@ enum WorkbenchChecks {
         check(model.watermark?.colorHex == "#FFFFFF" && model.watermark?.text == "Sakura-Cap test",
               "Color undo must preserve edited text")
         model.redo()
+        model.setWatermarkColorEditing(true)
+        for color in ["#FF9500", "#AF52DE", "#007AFF"] { model.updateWatermark(\.colorHex, to: color) }
+        check(model.watermark?.colorHex == "#007AFF", "Watermark palette drag updates the production model continuously")
+        model.setWatermarkColorEditing(false)
+        model.undo()
+        check(model.watermark?.colorHex == "#1565FF", "A full video watermark color gesture undoes in one step")
+        model.redo()
+        model.setWatermarkColorEditing(true)
+        model.updateWatermark(\.colorHex, to: "#34C759")
+        model.setWatermarkColorEditing(false)
+        model.undo()
+        check(model.watermark?.colorHex == "#007AFF", "Adjacent color gestures remain independent even within 700 ms")
+        model.undo()
+        check(model.watermark?.colorHex == "#1565FF", "A second undo restores the color before both gestures")
         model.updateWatermark(\.scale, to: 1.5)
         model.updateWatermark(\.position, to: .center)
         model.updateWatermark(\.opacity, to: 1)
@@ -331,6 +345,13 @@ enum WorkbenchChecks {
               "Encoded video must preserve the watermark seen in preview")
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(nanoseconds: 200_000_000)
+        func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+        let colorButton = descendants(host).compactMap { $0 as? ColorPickerButton }.first!
+        check(colorButton.selectedColor.hexString == "#1565FF", "SwiftUI watermarks use the shared AppKit palette entry")
+        colorButton.performClick(nil)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        check(colorButton.popover?.contentViewController?.view is ColorPaletteView, "Video color control opens the same palette as images")
+        colorButton.closePalette()
         saveSnapshot(host, name: "watermark-editor")
         var panel = PanelView(viewModel: PanelViewModel(controller: RecordingController()))
         let domain = "com.sakura.workbench-preview.\(UUID())"

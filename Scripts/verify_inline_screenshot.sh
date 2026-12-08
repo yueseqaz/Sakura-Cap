@@ -1,4 +1,8 @@
 #!/bin/bash
+# [INPUT]: 依赖截图源码、共享选色断言与 WebP 静态库。
+# [OUTPUT]: 编译并运行中英文截图、选色与水印回归。
+# [POS]: Scripts 的原地及独立截图 CI 验证入口。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TEMP_DIR="$(mktemp -d)"
@@ -12,7 +16,7 @@ while IFS= read -r source; do
 done < <(find Sources/SakuraCapCore Sources/SakuraCap -name '*.swift' ! -name main.swift | sort)
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
     -framework SwiftUI -I ThirdParty/libwebp/include \
-    "${sources[@]}" Scripts/verify_inline_screenshot.swift \
+    "${sources[@]}" Scripts/verify_inline_screenshot.swift Scripts/verify_color_palette.swift \
     "$TEMP_DIR/libSakuraWebP.a" -o "$TEMP_DIR/verify-inline-screenshot"
 cp -R Resources/en.lproj Resources/zh-Hans.lproj "$TEMP_DIR/"
 for language in zh-Hans en; do

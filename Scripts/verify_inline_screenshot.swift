@@ -1,4 +1,4 @@
-// [INPUT]: 依赖生产截图控制器、标注画布与窗口呈现策略。
+// [INPUT]: 依赖截图控制器、窗口策略与 ColorPaletteChecks。
 // [OUTPUT]: 执行截图界面与窗口生命周期断言，写入完成标记。
 // [POS]: verify_inline_screenshot.sh 的 AppKit 回归入口，纳入 CI。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,12 +18,17 @@ enum InlineScreenshotChecks {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
+            let recentKey = "annotationRecentColors"
+            let savedRecent = UserDefaults.standard.object(forKey: recentKey)
             verifySetting()
             verifyGeometry()
             verifySelectionAndAnnotations()
             verifySelectionCursorRects()
             verifyCropScaling()
+            checks += await ColorPaletteChecks.run(image: image())
             await verifySession()
+            if let savedRecent { UserDefaults.standard.set(savedRecent, forKey: recentKey) }
+            else { UserDefaults.standard.removeObject(forKey: recentKey) }
             let result = "In-place screenshot regressions passed: \(checks) assertions"
             if let completion = ProcessInfo.processInfo.environment["SAKURA_UI_TEST_COMPLETION"] {
                 try! result.write(toFile: completion, atomically: true, encoding: .utf8)
@@ -256,7 +261,7 @@ enum InlineScreenshotChecks {
         let controls = descendants(toolbar.contentView!)
         let picker = controls.compactMap { $0 as? NSSegmentedControl }.first!
         let propertyControls = descendants(properties.contentView!)
-        let color = propertyControls.compactMap { $0 as? AnnotationColorPicker }.first!
+        let color = propertyControls.compactMap { $0 as? ColorPickerButton }.first!
         let width = propertyControls.compactMap { $0 as? NSSlider }.first { $0.maxValue == 20 }!
         let styles = propertyControls.compactMap { $0 as? NSSegmentedControl }.first!
         func tap(_ title: String) {
@@ -580,15 +585,31 @@ enum InlineScreenshotChecks {
         check(!panel.isVisible && !rail.isVisible, "Tab hides the docks without ending annotation")
         check(controller.handleKeyDown(tab) == nil, "The session consumes Tab commands")
         check(panel.isVisible && rail.isVisible, "Tab restores the docks")
-        let colors = descendants(propertyPanel.contentView!).compactMap { $0 as? AnnotationColorPicker }.first!
-        check(colors.willPresentDialog != nil && colors.didDismissDialog != nil, "Custom HEX dialogs have overlay suspension hooks")
-        colors.willPresentDialog?()
-        check(!panel.isVisible && !view.window!.isVisible, "Dialogs hide both frozen screen and controls")
-        view.canvas.zoomIn()
-        check(!panel.isVisible, "Canvas callbacks cannot reveal controls while a dialog is active")
-        colors.didDismissDialog?()
-        check(panel.isVisible && view.window!.isVisible, "Dismissing a dialog restores the frozen editing session")
-        view.canvas.resetZoom()
+        let colors = descendants(propertyPanel.contentView!).compactMap { $0 as? ColorPickerButton }.first!
+        picker.selectedSegment = AnnotationTool.pen.rawValue
+        picker.sendAction(picker.action!, to: picker.target)
+        let retainedSelection = view.pixelSelection
+        colors.performClick(nil)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        check(colors.popover?.isShown == true, "In-place annotation opens the shared palette")
+        check(panel.isVisible && view.window!.isVisible, "The frozen screen stays visible while choosing a color")
+        let palette = colors.popover!.contentViewController!.view
+        check(palette.window!.level.rawValue > propertyPanel.level.rawValue, "The palette remains above capture overlays")
+        let swatch = descendants(palette).compactMap { $0 as? NSButton }.first { $0.toolTip == L("蓝色") }!
+        swatch.performClick(nil)
+        check(view.canvas.color.hexString == "#007AFF", "A shared palette swatch reaches the in-place canvas")
+        check(controller.handleKeyDown(escape) == nil, "Escape is consumed while a palette is open")
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        check(colors.popover == nil && controller.isActive && view.pixelSelection == retainedSelection,
+              "Closing the palette preserves the screenshot session and its pixel selection")
+        colors.performClick(nil)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let outsidePopover = colors.popover!
+        NSApp.postEvent(event(.leftMouseDown, CGPoint(x: 4, y: 4), in: panel.contentView!), atStart: false)
+        NSApp.postEvent(event(.leftMouseUp, CGPoint(x: 4, y: 4), in: panel.contentView!), atStart: false)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        check(!outsidePopover.isShown && controller.isActive && view.pixelSelection == retainedSelection,
+              "An outside click dismisses the palette without discarding the retained screenshot")
         picker.selectedSegment = AnnotationTool.pen.rawValue
         picker.sendAction(picker.action!, to: picker.target)
 
