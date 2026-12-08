@@ -1,3 +1,7 @@
+// [INPUT]: 依赖生产截图控制器、标注画布与窗口呈现策略。
+// [OUTPUT]: 执行截图界面与窗口生命周期断言，写入完成标记。
+// [POS]: verify_inline_screenshot.sh 的 AppKit 回归入口，纳入 CI。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 @main
@@ -368,6 +372,32 @@ enum InlineScreenshotChecks {
     private static func verifyStandaloneEditor() {
         var closed = false
         let editor = AnnotationEditorWindow(image: image(), suggestedName: "regression.png", source: .newCapture) { _ in closed = true }
+        check(editor.level == .floating && WindowPresentation.isPinned(editor),
+              "New screenshots must start pinned above ordinary application windows")
+        let pin = editor.titlebarAccessoryViewControllers.flatMap { $0.view.subviews }.compactMap { $0 as? NSButton }.first!
+        check(pin.state == .on && pin.toolTip == L("取消置顶"),
+              "The screenshot pin control must match the initial floating state")
+        check(!editor.collectionBehavior.contains(.canJoinAllSpaces)
+              && !editor.collectionBehavior.contains(.fullScreenAuxiliary),
+              "Pinning a screenshot must not turn it into a cross-desktop capture overlay")
+        pin.performClick(nil)
+        check(editor.level == .normal && !WindowPresentation.isPinned(editor) && pin.state == .off,
+              "Users must be able to unpin a new screenshot with one click")
+        WindowPresentation.configure(editor)
+        check(editor.level == .normal && !WindowPresentation.isPinned(editor),
+              "Registering an editor again must preserve the user's unpin choice")
+        let nextCapture = AnnotationEditorController.shared.open(image: image(), suggestedName: "next.png", source: .newCapture)
+        check(nextCapture.level == .floating && WindowPresentation.isPinned(nextCapture),
+              "Each new capture must start pinned even after another screenshot was unpinned")
+        check(editor.level == .normal, "Opening a capture must not repin an existing editor")
+        nextCapture.close()
+        pin.performClick(nil)
+        check(editor.level == .floating && WindowPresentation.isPinned(editor) && pin.state == .on,
+              "The same screenshot can be pinned again through its title-bar control")
+        let fileEditor = AnnotationEditorWindow(image: image(), suggestedName: "existing.png", source: .existingFile, onClose: { _ in })
+        check(fileEditor.level == .normal && !WindowPresentation.isPinned(fileEditor),
+              "Opening an existing image must retain ordinary document window behavior")
+        fileEditor.close()
         editor.makeKeyAndOrderFront(nil)
         let content = editor.contentView!
         content.layoutSubtreeIfNeeded()

@@ -1,3 +1,7 @@
+// [INPUT]: 依赖 AnnotationCanvas、AnnotationEditorActions 与 WindowPresentation。
+// [OUTPUT]: 提供图片来源、编辑器控制器与独立标注窗口。
+// [POS]: 标注模块的独立窗口入口，新截图默认置顶，与原地截图共用画布和命令。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 enum AnnotationImageSource {
@@ -136,6 +140,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         super.init(contentRect: NSRect(origin: .zero, size: contentSize),
                    styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         WindowPresentation.configure(self)
+        WindowPresentation.setPinned(source == .newCapture, for: self)
         delegate = self
         title = L("标注图片")
         isReleasedWhenClosed = false
