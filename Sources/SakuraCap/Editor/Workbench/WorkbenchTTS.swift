@@ -1,5 +1,8 @@
+// [INPUT]: 依赖系统 AVSpeechSynthesizer、MiMoTTSService 与本地音频文件。
+// [OUTPUT]: 提供字幕合成、试听、音色目录与波形缓存。
+// [POS]: 工作台配音统一入口，连接系统离线语音与 MiMo 在线语音。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AVFoundation
-import CryptoKit
 import Foundation
 
 struct TTSVoiceOption: Identifiable, Hashable, Sendable {
@@ -19,50 +22,27 @@ struct TTSVoiceOption: Identifiable, Hashable, Sendable {
     }
 }
 
-struct XunfeiTTSConfig: Sendable, Hashable {
-    let appID: String
-    let apiSecret: String
-    let apiKey: String
-}
-
-enum XunfeiVoices {
-    static let customOptionID = "__custom__"
-    static let defaultVoiceID = "xiaoyan"
-
-    static let presets: [TTSVoiceOption] = [
-        TTSVoiceOption(id: "xiaoyan", name: L("讯飞小燕（亲和女声）"), language: "zh-CN", qualityRank: 2),
-        TTSVoiceOption(id: "aisjiuxu", name: L("讯飞许久（亲切男声）"), language: "zh-CN", qualityRank: 2),
-        TTSVoiceOption(id: "aisxping", name: L("讯飞小萍（知性女声）"), language: "zh-CN", qualityRank: 2),
-        TTSVoiceOption(id: "aisjinger", name: L("讯飞小婧（温暖女声）"), language: "zh-CN", qualityRank: 2),
-        TTSVoiceOption(id: "aisbabyxu", name: L("讯飞许小宝（童声）"), language: "zh-CN", qualityRank: 1),
-    ]
-
-    static func isPreset(_ id: String) -> Bool {
-        presets.contains { $0.id == id }
-    }
-}
-
-/// 字幕配音（TTS）：支持系统 AVSpeechSynthesizer 离线合成与讯飞在线 WebSocket 合成，
-/// 统一产出本地音频供工作台时间轴波形、混音试听与导出复用。
 enum SubtitleTTS {
     enum TTSError: LocalizedError {
         case synthesisFailed
         case emptyAudio
         case missingCredentials
-        case invalidEndpoint
+        case invalidResponse
+        case incompleteAudio
         case remoteError(code: Int, message: String)
 
         var errorDescription: String? {
             switch self {
             case .synthesisFailed: return L("语音合成失败")
             case .emptyAudio: return L("未生成有效语音")
-            case .missingCredentials: return L("请先在设置中填写讯飞 APPID、APISecret 与 APIKey")
-            case .invalidEndpoint: return L("讯飞 TTS 认证地址生成失败")
+            case .missingCredentials: return L("请先在设置中填写 MiMo API Key")
+            case .invalidResponse: return L("MiMo 返回的音频格式无效")
+            case .incompleteAudio: return L("MiMo 未返回完整语音，请缩短字幕后重试")
             case .remoteError(let code, let message):
                 let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
                 return detail.isEmpty
-                    ? String(format: L("讯飞语音返回错误（%d）"), code)
-                    : String(format: L("讯飞语音返回错误（%d）：%@"), code, detail)
+                    ? String(format: L("MiMo 语音返回错误（%d）"), code)
+                    : String(format: L("MiMo 语音返回错误（%d）：%@"), code, detail)
             }
         }
     }
@@ -72,12 +52,16 @@ enum SubtitleTTS {
         let voiceID: String
         let rateBucket: Int
         let text: String
+        let model: String
+        let style: String
 
-        init(provider: TTSProvider, voiceID: String, rateMultiplier: Double, text: String) {
+        init(provider: TTSProvider, voiceID: String, rateMultiplier: Double, text: String, mimoConfig: MiMoTTSConfig?) {
             self.provider = provider.rawValue
             self.voiceID = voiceID
             self.rateBucket = Int((rateMultiplier * 100).rounded())
             self.text = text
+            self.model = provider == .mimo ? MiMoTTSService.model : "system"
+            self.style = provider == .mimo ? (mimoConfig?.style ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
         }
     }
 
@@ -89,11 +73,11 @@ enum SubtitleTTS {
     }
 
     static func preferredFileExtension(for provider: TTSProvider) -> String {
-        provider == .xunfei ? "wav" : "caf"
+        provider == .mimo ? "wav" : "caf"
     }
 
     static func availableVoices(for provider: TTSProvider = .system) -> [TTSVoiceOption] {
-        if provider == .xunfei { return XunfeiVoices.presets }
+        if provider == .mimo { return MiMoVoices.presets }
         let currentLang = Locale.current.language.languageCode?.identifier ?? ""
         let mapped = AVSpeechSynthesisVoice.speechVoices().map { voice in
             let rank: Int
@@ -116,7 +100,7 @@ enum SubtitleTTS {
     }
 
     static func defaultVoiceID(for provider: TTSProvider = .system) -> String {
-        availableVoices(for: provider).first?.id ?? (provider == .xunfei ? XunfeiVoices.defaultVoiceID : "")
+        availableVoices(for: provider).first?.id ?? (provider == .mimo ? MiMoVoices.defaultVoiceID : "")
     }
 
     static func speechRate(forMultiplier multiplier: Double) -> Float {
@@ -126,20 +110,27 @@ enum SubtitleTTS {
         return min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, raw))
     }
 
-    /// 将单句文本合成为本地音频文件（系统为 CAF，讯飞为 16kHz PCM WAV），返回实际时长（秒）。
+    /// 合成本地音频并返回实际时长；系统输出 CAF，MiMo 输出 WAV。
     static func synthesize(text: String,
                            provider: TTSProvider = .system,
                            voiceID: String?,
                            rateMultiplier: Double,
-                           xunfeiConfig: XunfeiTTSConfig? = nil,
-                           to url: URL) async throws -> Double {
+                           mimoConfig: MiMoTTSConfig? = nil,
+                           to url: URL,
+                           session: URLSession = .shared) async throws -> Double {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw TTSError.emptyAudio }
         try? FileManager.default.removeItem(at: url)
 
+        if provider == .mimo, mimoConfig?.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            throw TTSError.missingCredentials
+        }
+        try Task.checkCancellation()
         let resolvedVoice = (voiceID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveVoice = resolvedVoice.isEmpty ? defaultVoiceID(for: provider) : resolvedVoice
-        let cacheKey = CacheKey(provider: provider, voiceID: effectiveVoice, rateMultiplier: rateMultiplier, text: trimmed)
+        let effectiveVoice = provider == .mimo ? MiMoVoices.resolvedID(resolvedVoice)
+            : (resolvedVoice.isEmpty ? defaultVoiceID(for: provider) : resolvedVoice)
+        let rate = max(0.6, min(1.8, rateMultiplier.isFinite ? rateMultiplier : 1))
+        let cacheKey = CacheKey(provider: provider, voiceID: effectiveVoice, rateMultiplier: rate, text: trimmed, mimoConfig: mimoConfig)
 
         if let cached = await cachedEntry(for: cacheKey),
            FileManager.default.fileExists(atPath: cached.url.path) {
@@ -154,14 +145,15 @@ enum SubtitleTTS {
         let duration: Double
         switch provider {
         case .system:
-            duration = try await synthesizeSystem(text: trimmed, voiceID: resolvedVoice, rateMultiplier: rateMultiplier, to: url)
-        case .xunfei:
-            guard let config = xunfeiConfig else { throw TTSError.missingCredentials }
-            duration = try await XunfeiTTSSession.synthesize(text: trimmed,
-                                                             voiceID: effectiveVoice,
-                                                             rateMultiplier: rateMultiplier,
-                                                             config: config,
-                                                             to: url)
+            duration = try await synthesizeSystem(text: trimmed, voiceID: resolvedVoice, rateMultiplier: rate, to: url)
+        case .mimo:
+            guard let config = mimoConfig else { throw TTSError.missingCredentials }
+            duration = try await MiMoTTSService.synthesize(text: trimmed,
+                                                         voiceID: effectiveVoice,
+                                                         rateMultiplier: rate,
+                                                         config: config,
+                                                         to: url,
+                                                         session: session)
         }
 
         await storeCachedEntry(from: url, duration: duration, extension: url.pathExtension, key: cacheKey)
@@ -216,7 +208,7 @@ enum SubtitleTTS {
                         provider: TTSProvider = .system,
                         voiceID: String?,
                         rateMultiplier: Double,
-                        xunfeiConfig: XunfeiTTSConfig? = nil,
+                        mimoConfig: MiMoTTSConfig? = nil,
                         onStateChange: (@MainActor (_ active: Bool, _ error: Error?) -> Void)? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -253,10 +245,10 @@ enum SubtitleTTS {
             try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
             do {
                 _ = try await synthesize(text: trimmed,
-                                         provider: .xunfei,
+                                         provider: provider,
                                          voiceID: voiceID,
                                          rateMultiplier: rateMultiplier,
-                                         xunfeiConfig: xunfeiConfig,
+                                         mimoConfig: mimoConfig,
                                          to: tempURL)
                 guard !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: tempURL)
@@ -457,165 +449,4 @@ private final class PreviewPlayerDelegate: NSObject, AVAudioPlayerDelegate, AVSp
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) { notify() }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { notify() }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { notify() }
-}
-
-private enum XunfeiTTSSession {
-    private static let host = "tts-api.xfyun.cn"
-    private static let path = "/v2/tts"
-    private static let sampleRate: UInt32 = 16000
-
-    private struct RequestPayload: Encodable {
-        struct Common: Encodable { let app_id: String }
-        struct Business: Encodable {
-            let aue = "raw"
-            let auf = "audio/L16;rate=16000"
-            let vcn: String
-            let tte = "UTF8"
-            let speed: Int
-            let volume = 50
-            let pitch = 50
-        }
-        struct DataPart: Encodable {
-            let status = 2
-            let text: String
-        }
-        let common: Common
-        let business: Business
-        let data: DataPart
-    }
-
-    private struct ResponseFrame: Decodable {
-        struct Payload: Decodable {
-            let audio: String?
-            let status: Int?
-        }
-        let code: Int
-        let message: String?
-        let data: Payload?
-    }
-
-    static func synthesize(text: String,
-                           voiceID: String,
-                           rateMultiplier: Double,
-                           config: XunfeiTTSConfig,
-                           to url: URL) async throws -> Double {
-        let wsURL = try makeSignedURL(config: config)
-        let speed = max(0, min(100, Int((50.0 * rateMultiplier).rounded())))
-        let payload = RequestPayload(
-            common: .init(app_id: config.appID),
-            business: .init(vcn: voiceID.isEmpty ? XunfeiVoices.defaultVoiceID : voiceID, speed: speed),
-            data: .init(text: Data(text.utf8).base64EncodedString())
-        )
-        let bodyData = try JSONEncoder().encode(payload)
-        guard let jsonText = String(data: bodyData, encoding: .utf8) else {
-            throw SubtitleTTS.TTSError.synthesisFailed
-        }
-
-        let request = URLRequest(url: wsURL, timeoutInterval: 20)
-        let task = URLSession.shared.webSocketTask(with: request)
-        task.maximumMessageSize = 16 * 1024 * 1024
-        task.resume()
-
-        let pcmData = try await withTaskCancellationHandler {
-            try await task.send(.string(jsonText))
-            var collected = Data()
-            while true {
-                try Task.checkCancellation()
-                let message = try await task.receive()
-                let rawData: Data
-                switch message {
-                case .string(let s):
-                    rawData = Data(s.utf8)
-                case .data(let d):
-                    rawData = d
-                @unknown default:
-                    continue
-                }
-                let frame = try JSONDecoder().decode(ResponseFrame.self, from: rawData)
-                guard frame.code == 0 else {
-                    throw SubtitleTTS.TTSError.remoteError(code: frame.code, message: frame.message ?? "")
-                }
-                if let audioB64 = frame.data?.audio, !audioB64.isEmpty,
-                   let chunk = Data(base64Encoded: audioB64) {
-                    collected.append(chunk)
-                }
-                if frame.data?.status == 2 {
-                    break
-                }
-            }
-            task.cancel(with: .normalClosure, reason: nil)
-            return collected
-        } onCancel: {
-            task.cancel(with: .goingAway, reason: nil)
-        }
-
-        let bytesPerSecond = Double(sampleRate) * 2.0
-        let duration = Double(pcmData.count) / bytesPerSecond
-        guard duration > 0.01 else {
-            throw SubtitleTTS.TTSError.emptyAudio
-        }
-
-        var wav = makeWAVHeader(pcmByteCount: pcmData.count, sampleRate: sampleRate, channels: 1, bitsPerSample: 16)
-        wav.append(pcmData)
-        try wav.write(to: url, options: .atomic)
-        return duration
-    }
-
-    private static func makeSignedURL(config: XunfeiTTSConfig) throws -> URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        let dateString = formatter.string(from: Date())
-
-        let signatureOrigin = "host: \(host)\ndate: \(dateString)\nGET \(path) HTTP/1.1"
-        let key = SymmetricKey(data: Data(config.apiSecret.utf8))
-        let signatureData = HMAC<SHA256>.authenticationCode(for: Data(signatureOrigin.utf8), using: key)
-        let signature = Data(signatureData).base64EncodedString()
-
-        let authorizationOrigin = "api_key=\"\(config.apiKey)\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", signature=\"\(signature)\""
-        let authorization = Data(authorizationOrigin.utf8).base64EncodedString()
-
-        var components = URLComponents()
-        components.scheme = "wss"
-        components.host = host
-        components.path = path
-        components.queryItems = [
-            URLQueryItem(name: "authorization", value: authorization),
-            URLQueryItem(name: "date", value: dateString),
-            URLQueryItem(name: "host", value: host),
-        ]
-        guard let url = components.url else {
-            throw SubtitleTTS.TTSError.invalidEndpoint
-        }
-        return url
-    }
-
-    private static func makeWAVHeader(pcmByteCount: Int, sampleRate: UInt32, channels: UInt16, bitsPerSample: UInt16) -> Data {
-        let dataSize = UInt32(truncatingIfNeeded: pcmByteCount)
-        let riffSize = dataSize &+ 36
-        let blockAlign = channels &* (bitsPerSample / 8)
-        let byteRate = sampleRate &* UInt32(blockAlign)
-
-        var header = Data(capacity: 44)
-        func appendLE<T: FixedWidthInteger>(_ v: T) {
-            var le = v.littleEndian
-            withUnsafeBytes(of: &le) { header.append(contentsOf: $0) }
-        }
-
-        header.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
-        appendLE(riffSize)
-        header.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
-        header.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
-        appendLE(UInt32(16))                                // PCM subchunk size
-        appendLE(UInt16(1))                                 // PCM audio format
-        appendLE(channels)
-        appendLE(sampleRate)
-        appendLE(byteRate)
-        appendLE(blockAlign)
-        appendLE(bitsPerSample)
-        header.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
-        appendLE(dataSize)
-        return header
-    }
 }

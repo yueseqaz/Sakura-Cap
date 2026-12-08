@@ -114,15 +114,16 @@ struct WorkbenchView: View {
                     .disabled(model.isExporting)
                     .help(L("把当前帧存为 PNG 并打开标注"))
                 Menu {
+                    Button(L("单个水印")) { model.chooseWatermark(.single) }
                     Button(L("全屏水印")) { model.chooseWatermark(.tiled) }
                     Button(L("图片水印")) { model.chooseWatermarkImage() }
                     if model.watermark != nil {
                         Divider()
+                        Button(L("编辑水印")) { model.selectWatermark() }
                         Button(L("移除水印"), role: .destructive) { model.removeWatermark() }
                     }
                 } label: {
-                    LucideImage(.badge)
-                    Text(L("水印"))
+                    Label(L("水印"), lucideIcon: .badge)
                 }
                 .menuStyle(.borderedButton)
                 .disabled(model.isExporting)
@@ -307,13 +308,13 @@ struct WorkbenchView: View {
                 }
             }
             .pickerStyle(.segmented)
-            if model.ttsProvider == .xunfei {
+            if model.ttsProvider == .mimo {
                 HStack(spacing: 6) {
-                    LucideImage(settings.isXunfeiTTSConfigured ? .circleCheck : .triangleAlert)
-                        .foregroundStyle(settings.isXunfeiTTSConfigured ? Color.green : Color.orange)
-                    Text(settings.isXunfeiTTSConfigured
-                         ? String(format: L("讯飞已配置（%@）"), settings.ttsXunfeiAppID.trimmingCharacters(in: .whitespacesAndNewlines))
-                         : L("尚未配置讯飞认证"))
+                    LucideImage(settings.isMiMoTTSConfigured ? .circleCheck : .triangleAlert)
+                        .foregroundStyle(settings.isMiMoTTSConfigured ? Color.green : Color.orange)
+                    Text(settings.isMiMoTTSConfigured
+                         ? L("MiMo 已配置")
+                         : L("尚未配置 MiMo 认证"))
                         .font(SettingsAppearance.detailFont)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -334,18 +335,15 @@ struct WorkbenchView: View {
                 ForEach(model.availableVoices) { voice in
                     Text(voice.displayName).tag(voice.id)
                 }
-                if model.ttsProvider == .xunfei {
-                    Text(L("自定义发音人（vcn）…")).tag(XunfeiVoices.customOptionID)
-                }
             }
             .frame(width: 280)
-            if model.ttsProvider == .xunfei && model.ttsVoiceID == XunfeiVoices.customOptionID {
-                TextField(L("输入讯飞 vcn，如 x4_yezi"), text: $model.ttsCustomXunfeiVoice)
+            if model.ttsProvider == .mimo {
+                TextField(L("配音风格"), text: $settings.ttsMiMoStyle)
                     .textFieldStyle(.roundedBorder)
                     .font(SettingsAppearance.detailFont)
-                    .onChange(of: model.ttsCustomXunfeiVoice) { _ in
-                        model.persistSelectedTTSVoice()
-                    }
+                    .help(L("例如：自然温柔、新闻播报"))
+                Text(L("语速由模型按指令控制，实际时长以生成结果为准。"))
+                    .font(SettingsAppearance.detailFont).foregroundStyle(.secondary)
             }
             HStack {
                 Text(L("语速")).font(SettingsAppearance.detailFont)
@@ -369,7 +367,7 @@ struct WorkbenchView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.subtitleCues.isEmpty || model.isGeneratingTTS ||
-                          (model.ttsProvider == .xunfei && !settings.isXunfeiTTSConfigured))
+                          (model.ttsProvider == .mimo && !settings.isMiMoTTSConfigured))
                 if !model.document.ttsSegments.isEmpty {
                     Button(L("清除配音"), role: .destructive) {
                         model.clearTTS()
@@ -393,6 +391,8 @@ struct WorkbenchView: View {
                     case .clip(let id): clipProperties(id)
                     case .lane(let index): laneProperties(index)
                     case .ttsLane: ttsProperties()
+                    case .watermark:
+                        if let watermark = model.watermark { watermarkProperties(watermark) }
                     case .focus(let id): focusProperties(id)
                     case .annotation(let id): annotationProperties(id)
                     case .audioGain(let id): gainProperties(id)

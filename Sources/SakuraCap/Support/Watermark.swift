@@ -1,3 +1,7 @@
+// [INPUT]: 依赖 AppKit 字形、图片与 CoreImage 图层合成。
+// [OUTPUT]: 提供水印值配置、颜色转换与透明位图渲染。
+// [POS]: 图片标注与视频工作台共用的水印模型及渲染入口。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import CoreImage
 

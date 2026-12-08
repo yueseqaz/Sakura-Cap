@@ -1,3 +1,7 @@
+// [INPUT]: 依赖 UserDefaults、系统登录项与录制、翻译和 MiMo 配置类型。
+// [OUTPUT]: 提供应用即时设置、持久化与旧语音设置迁移。
+// [POS]: Model 的设置入口，供设置界面与采集、编辑服务共享。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import Foundation
 import CoreGraphics
 import SwiftUI
@@ -12,13 +16,13 @@ enum ScreenshotAnnotationMode: String, CaseIterable, Identifiable {
 }
 
 enum TTSProvider: String, CaseIterable, Identifiable {
-    case system, xunfei
+    case system, mimo
 
     var id: String { rawValue }
     var label: String {
         switch self {
         case .system: return L("系统语音")
-        case .xunfei: return L("讯飞在线")
+        case .mimo: return L("MiMo 在线")
         }
     }
 }
@@ -83,10 +87,9 @@ final class AppSettings: ObservableObject {
         // 字幕配音（TTS）
         static let ttsProvider = "ttsProvider"
         static let ttsSystemVoice = "ttsSystemVoice"
-        static let ttsXunfeiAppID = "ttsXunfeiAppID"
-        static let ttsXunfeiAPISecretObf = "ttsXunfeiAPISecret.b64"
-        static let ttsXunfeiAPIKeyObf = "ttsXunfeiAPIKey.b64"
-        static let ttsXunfeiVoice = "ttsXunfeiVoice"
+        static let ttsMiMoAPIKeyObf = "ttsMiMoAPIKey.b64"
+        static let ttsMiMoVoice = "ttsMiMoVoice"
+        static let ttsMiMoStyle = "ttsMiMoStyle"
         // 图床
         static let imageHostProvider = "imageHostProvider"
         static let imageHostLinkFormat = "imageHostLinkFormat"
@@ -107,7 +110,7 @@ final class AppSettings: ObservableObject {
         static let imageHostCustomURLRegex = "imageHostCustomURLRegex"
     }
 
-    private let d = UserDefaults.standard
+    private let d: UserDefaults
 
     @Published var screenshotAnnotationMode: ScreenshotAnnotationMode = .window {
         didSet { d.set(screenshotAnnotationMode.rawValue, forKey: Keys.screenshotAnnotationMode) }
@@ -197,10 +200,9 @@ final class AppSettings: ObservableObject {
     // 字幕配音（TTS）
     @Published var ttsProvider: TTSProvider = .system { didSet { d.set(ttsProvider.rawValue, forKey: Keys.ttsProvider) } }
     @Published var ttsSystemVoice = "" { didSet { d.set(ttsSystemVoice, forKey: Keys.ttsSystemVoice) } }
-    @Published var ttsXunfeiAppID = "" { didSet { d.set(ttsXunfeiAppID, forKey: Keys.ttsXunfeiAppID) } }
-    @Published var ttsXunfeiAPISecret = "" { didSet { storeObfuscated(ttsXunfeiAPISecret, key: Keys.ttsXunfeiAPISecretObf) } }
-    @Published var ttsXunfeiAPIKey = "" { didSet { storeObfuscated(ttsXunfeiAPIKey, key: Keys.ttsXunfeiAPIKeyObf) } }
-    @Published var ttsXunfeiVoice = XunfeiVoices.defaultVoiceID { didSet { d.set(ttsXunfeiVoice, forKey: Keys.ttsXunfeiVoice) } }
+    @Published var ttsMiMoAPIKey = "" { didSet { storeObfuscated(ttsMiMoAPIKey, key: Keys.ttsMiMoAPIKeyObf) } }
+    @Published var ttsMiMoVoice = MiMoVoices.defaultVoiceID { didSet { d.set(ttsMiMoVoice, forKey: Keys.ttsMiMoVoice) } }
+    @Published var ttsMiMoStyle = "" { didSet { d.set(ttsMiMoStyle, forKey: Keys.ttsMiMoStyle) } }
 
     // 图床（密钥与 Token 同 API Key 一样 base64 脱敏存 UserDefaults）
     @Published var imageHostProvider: ImageHostProvider = .s3 { didSet { d.set(imageHostProvider.rawValue, forKey: Keys.imageHostProvider) } }
@@ -233,7 +235,9 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    private init() {
+    init(defaults: UserDefaults = .standard) {
+        d = defaults
+        Self.migrateTTSSettings(in: defaults)
         if let raw = d.string(forKey: Keys.screenshotAnnotationMode),
            let mode = ScreenshotAnnotationMode(rawValue: raw) { screenshotAnnotationMode = mode }
         outputDirectory = d.string(forKey: Keys.outputDir).map { URL(fileURLWithPath: $0) }
@@ -295,10 +299,9 @@ final class AppSettings: ObservableObject {
         // 字幕配音（TTS）
         if let raw = d.string(forKey: Keys.ttsProvider), let p = TTSProvider(rawValue: raw) { ttsProvider = p }
         ttsSystemVoice = d.string(forKey: Keys.ttsSystemVoice) ?? ""
-        ttsXunfeiAppID = d.string(forKey: Keys.ttsXunfeiAppID) ?? ""
-        ttsXunfeiAPISecret = loadObfuscated(legacyKey: "", obfKey: Keys.ttsXunfeiAPISecretObf)
-        ttsXunfeiAPIKey = loadObfuscated(legacyKey: "", obfKey: Keys.ttsXunfeiAPIKeyObf)
-        if let s = d.string(forKey: Keys.ttsXunfeiVoice), !s.isEmpty { ttsXunfeiVoice = s }
+        ttsMiMoAPIKey = loadObfuscated(legacyKey: "", obfKey: Keys.ttsMiMoAPIKeyObf)
+        ttsMiMoVoice = MiMoVoices.resolvedID(d.string(forKey: Keys.ttsMiMoVoice) ?? "")
+        ttsMiMoStyle = d.string(forKey: Keys.ttsMiMoStyle) ?? ""
         // 图床
         if let raw = d.string(forKey: Keys.imageHostProvider), let p = ImageHostProvider(rawValue: raw) { imageHostProvider = p }
         if let raw = d.string(forKey: Keys.imageHostLinkFormat), let f = ImageLinkFormat(rawValue: raw) { imageHostLinkFormat = f }
@@ -409,14 +412,22 @@ final class AppSettings: ObservableObject {
 
     // MARK: - 字幕配音（TTS）
 
-    var isXunfeiTTSConfigured: Bool { xunfeiTTSConfig != nil }
+    /// Retired provider selections move to MiMo; credentials never cross providers.
+    static func migrateTTSSettings(in defaults: UserDefaults) {
+        if defaults.string(forKey: Keys.ttsProvider) == "xunfei" {
+            defaults.set(TTSProvider.mimo.rawValue, forKey: Keys.ttsProvider)
+        }
+        for key in ["ttsXunfeiAppID", "ttsXunfeiAPISecret.b64", "ttsXunfeiAPIKey.b64", "ttsXunfeiVoice"] {
+            defaults.removeObject(forKey: key)
+        }
+    }
 
-    var xunfeiTTSConfig: XunfeiTTSConfig? {
-        let appID = ttsXunfeiAppID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiSecret = ttsXunfeiAPISecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        let apiKey = ttsXunfeiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !appID.isEmpty, !apiSecret.isEmpty, !apiKey.isEmpty else { return nil }
-        return XunfeiTTSConfig(appID: appID, apiSecret: apiSecret, apiKey: apiKey)
+    var isMiMoTTSConfigured: Bool { mimoTTSConfig != nil }
+
+    var mimoTTSConfig: MiMoTTSConfig? {
+        let key = ttsMiMoAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        return MiMoTTSConfig(apiKey: key, style: ttsMiMoStyle)
     }
 
     // MARK: - 区域

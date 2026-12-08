@@ -15,7 +15,8 @@ members:
   LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。
   Motion.swift: AppKit 与 SwiftUI 共用动效，响应系统减弱动态效果设置。
   OnboardingWindow.swift: 欢迎引导窗口，展示权限状态与功能入口。
-  PanelView.swift: 设置主视图，组合录制、服务、权限与通用分区。
+  PanelView.swift: 设置主视图，组合导航、录制、权限与通用分区。
+  PanelView+Services.swift: 翻译与 MiMo 设置，承载密钥、音色、风格和试听。
   PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
   RecordingHUD.swift: 录制控制条，承载准备状态、设备菜单与录制命令。
   RegionSelection/: 录制区域、窗口和显示器的可视化选择层。

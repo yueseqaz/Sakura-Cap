@@ -1,3 +1,7 @@
+// [INPUT]: 依赖工作台选择、可撤销编辑命令与原生颜色控件。
+// [OUTPUT]: 提供片段、特效、字幕和水印属性界面。
+// [POS]: 工作台右侧属性面板，绑定当前文档与选择。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 
@@ -52,45 +56,58 @@ extension WorkbenchView {
         }
     }
 
-    private func watermarkProperties(_ watermark: WatermarkConfiguration) -> some View {
+    private func watermarkBinding<Value: Equatable>(_ keyPath: WritableKeyPath<WatermarkConfiguration, Value>,
+                                                    fallback: Value) -> Binding<Value> {
+        Binding(get: { model.watermark?[keyPath: keyPath] ?? fallback },
+                set: { model.updateWatermark(keyPath, to: $0) })
+    }
+
+    func watermarkProperties(_ watermark: WatermarkConfiguration) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle(L("水印"))
-            TextField(L("文字"), text: Binding(
-                get: { watermark.text },
-                set: { var value = watermark; value.text = $0; model.updateWatermark(value) }))
+            Picker(L("水印模式"), selection: watermarkBinding(\.mode, fallback: watermark.mode)) {
+                ForEach(WatermarkMode.allCases) { mode in Text(mode.label).tag(mode) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("watermark.mode")
+            TextField(L("输入水印文字"), text: watermarkBinding(\.text, fallback: watermark.text))
                 .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(L("水印文字"))
+                .accessibilityIdentifier("watermark.text")
+            ColorPicker(L("文字颜色"), selection: Binding(
+                get: { Color(nsColor: model.watermark?.color ?? .white) },
+                set: { model.updateWatermark(\.colorHex, to: NSColor($0).hexString) }), supportsOpacity: false)
+                .font(SettingsAppearance.detailFont)
+                .accessibilityIdentifier("watermark.color")
+            if watermark.mode == .single {
+                Picker(L("位置"), selection: watermarkBinding(\.position, fallback: watermark.position)) {
+                    ForEach(WatermarkPosition.allCases) { position in Text(position.label).tag(position) }
+                }
+            }
             HStack {
                 Text(L("粗细")).font(SettingsAppearance.detailFont)
-                Slider(value: Binding(
-                    get: { watermark.fontWeight },
-                    set: { var value = watermark; value.fontWeight = $0; model.updateWatermark(value) }), in: -1...1)
+                Slider(value: watermarkBinding(\.fontWeight, fallback: watermark.fontWeight), in: -1...1)
                 Text(String(format: "%.1f", watermark.fontWeight)).monospacedDigit()
                     .font(SettingsAppearance.detailFont)
                     .frame(width: 44, alignment: .trailing)
             }
             HStack {
                 Text(L("透明度")).font(SettingsAppearance.detailFont)
-                Slider(value: Binding(
-                    get: { watermark.opacity },
-                    set: { var value = watermark; value.opacity = $0; model.updateWatermark(value) }), in: 0.05...1)
+                Slider(value: watermarkBinding(\.opacity, fallback: watermark.opacity), in: 0.05...1)
                 Text("\(Int(watermark.opacity * 100))%").monospacedDigit()
                     .font(SettingsAppearance.detailFont)
                     .frame(width: 44, alignment: .trailing)
             }
             HStack {
                 Text(L("大小")).font(SettingsAppearance.detailFont)
-                Slider(value: Binding(
-                    get: { watermark.scale },
-                    set: { var value = watermark; value.scale = $0; model.updateWatermark(value) }), in: 0.25...4)
+                Slider(value: watermarkBinding(\.scale, fallback: watermark.scale), in: 0.25...4)
                 Text(String(format: "%.1f×", watermark.scale)).monospacedDigit()
                     .font(SettingsAppearance.detailFont)
                     .frame(width: 44, alignment: .trailing)
             }
             HStack {
                 Text(L("旋转")).font(SettingsAppearance.detailFont)
-                Slider(value: Binding(
-                    get: { watermark.rotation },
-                    set: { var value = watermark; value.rotation = $0; model.updateWatermark(value) }), in: -180...180)
+                Slider(value: watermarkBinding(\.rotation, fallback: watermark.rotation), in: -180...180)
                 Text("\(Int(watermark.rotation.rounded()))°").monospacedDigit()
                     .font(SettingsAppearance.detailFont)
                     .frame(width: 44, alignment: .trailing)
@@ -98,9 +115,7 @@ extension WorkbenchView {
             if watermark.mode == .tiled {
                 HStack {
                     Text(L("间距")).font(SettingsAppearance.detailFont)
-                    Slider(value: Binding(
-                        get: { watermark.spacing },
-                        set: { var value = watermark; value.spacing = $0; model.updateWatermark(value) }), in: 1...4)
+                    Slider(value: watermarkBinding(\.spacing, fallback: watermark.spacing), in: 1...4)
                     Text(String(format: "%.1f", watermark.spacing)).monospacedDigit()
                         .font(SettingsAppearance.detailFont)
                         .frame(width: 44, alignment: .trailing)
@@ -108,6 +123,8 @@ extension WorkbenchView {
             }
             if watermark.imagePath != nil {
                 Button(L("更换图片")) { model.chooseWatermarkImage() }
+                    .buttonStyle(.bordered)
+                Button(L("移除图片")) { model.updateWatermark(\.imagePath, to: nil) }
                     .buttonStyle(.bordered)
             }
             Button(L("移除水印"), role: .destructive) { model.removeWatermark() }

@@ -1,3 +1,7 @@
+// [INPUT]: 依赖工作台文档、AVPlayer 与媒体加载和合成引擎。
+// [OUTPUT]: 提供工作台可观察状态、选择、撤销与预览刷新。
+// [POS]: 工作台状态入口，供编辑、配音和导出扩展协作。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AVFoundation
 import AppKit
 import SwiftUI
@@ -11,6 +15,7 @@ final class WorkbenchViewModel: ObservableObject {
         case clip(UUID)
         case lane(Int)
         case ttsLane
+        case watermark
         case focus(UUID)
         case annotation(UUID)
         case audioGain(UUID)
@@ -93,7 +98,6 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var ttsProvider: TTSProvider = AppSettings.shared.ttsProvider
     @Published var availableVoices: [TTSVoiceOption] = []
     @Published var ttsVoiceID: String = WorkbenchViewModel.defaultVoice(for: AppSettings.shared.ttsProvider)
-    @Published var ttsCustomXunfeiVoice: String = ""
     @Published var ttsRate: Double = 1.0
     @Published var isGeneratingTTS = false
     @Published var ttsProgress: Double = 0
@@ -107,12 +111,14 @@ final class WorkbenchViewModel: ObservableObject {
         case .system:
             let saved = AppSettings.shared.ttsSystemVoice
             return saved.isEmpty ? SubtitleTTS.defaultVoiceID(for: .system) : saved
-        case .xunfei:
-            let saved = AppSettings.shared.ttsXunfeiVoice.trimmingCharacters(in: .whitespacesAndNewlines)
-            if saved.isEmpty { return XunfeiVoices.defaultVoiceID }
-            return XunfeiVoices.isPreset(saved) ? saved : XunfeiVoices.customOptionID
+        case .mimo:
+            return MiMoVoices.resolvedID(AppSettings.shared.ttsMiMoVoice)
         }
     }
+
+    var watermarkUndoKey: PartialKeyPath<WatermarkConfiguration>?
+    var watermarkUndoTime: TimeInterval = 0
+    static let watermarkUndoInterval: TimeInterval = 0.7
 
     private var undoStack: [WorkbenchDocument] = []
     private var redoStack: [WorkbenchDocument] = []
@@ -130,8 +136,6 @@ final class WorkbenchViewModel: ObservableObject {
     init(url: URL) {
         sourceURL = url
         player = AVPlayer(url: url)
-        let savedXunfei = AppSettings.shared.ttsXunfeiVoice.trimmingCharacters(in: .whitespacesAndNewlines)
-        ttsCustomXunfeiVoice = XunfeiVoices.isPreset(savedXunfei) ? "" : savedXunfei
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(value: 1, timescale: 30), queue: .main
         ) { [weak self] time in
@@ -250,6 +254,7 @@ final class WorkbenchViewModel: ObservableObject {
     // MARK: - 撤销 / 重做
 
     func pushUndo() {
+        watermarkUndoKey = nil
         undoStack.append(document)
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack.removeAll()
@@ -257,6 +262,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func undo() {
+        watermarkUndoKey = nil
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(document)
         document = previous
@@ -268,6 +274,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func redo() {
+        watermarkUndoKey = nil
         guard let next = redoStack.popLast() else { return }
         undoStack.append(document)
         document = next
@@ -300,6 +307,8 @@ final class WorkbenchViewModel: ObservableObject {
             if index >= document.lanes.count { self.selection = nil }
         case .ttsLane:
             if document.ttsSegments.isEmpty { self.selection = nil }
+        case .watermark:
+            if document.watermark == nil { self.selection = nil }
         }
     }
 
@@ -326,12 +335,12 @@ final class WorkbenchViewModel: ObservableObject {
                 self.appliedTimeline = built
                 let item = AVPlayerItem(asset: built.composition)
                 if !self.isAudioOnly,
-                   let comp = WorkbenchEngine.videoComposition(document: doc, base: built.composition,
+                   let comp = WorkbenchEngine.videoComposition(document: self.document, base: built.composition,
                                                                renderSize: self.videoSize,
                                                                excluding: self.editingAnnotationID) {
                     item.videoComposition = comp
                 }
-                if let mix = WorkbenchEngine.audioMix(document: doc,
+                if let mix = WorkbenchEngine.audioMix(document: self.document,
                                                       audioTrackIDs: built.audioTrackIDs,
                                                       ttsTrackID: built.ttsTrackID) {
                     item.audioMix = mix

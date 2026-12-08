@@ -37,7 +37,7 @@ let package = Package(
             exclude: [
                 "CLAUDE.md", "AI/CLAUDE.md", "Annotation/CLAUDE.md", "Audio/CLAUDE.md",
                 "Camera/CLAUDE.md", "Editor/CLAUDE.md", "Editor/Workbench/CLAUDE.md",
-                "Platform/CLAUDE.md", "Screenshot/CLAUDE.md", "Support/CLAUDE.md", "UI/CLAUDE.md"
+                "Model/CLAUDE.md", "Platform/CLAUDE.md", "Screenshot/CLAUDE.md", "Support/CLAUDE.md", "UI/CLAUDE.md"
             ]
         )
         // 注：纯逻辑单测见 Scripts/verify_coordinates.sh（直接 import SakuraCapCore）。
