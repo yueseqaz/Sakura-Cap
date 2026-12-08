@@ -116,7 +116,6 @@ struct WorkbenchView: View {
                 Menu {
                     Button(L("单个水印")) { model.chooseWatermark(.single) }
                     Button(L("全屏水印")) { model.chooseWatermark(.tiled) }
-                    Button(L("图片水印")) { model.chooseWatermarkImage() }
                     if model.watermark != nil {
                         Divider()
                         Button(L("编辑水印")) { model.selectWatermark() }

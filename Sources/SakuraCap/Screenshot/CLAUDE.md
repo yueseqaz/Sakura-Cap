@@ -3,7 +3,7 @@ level: L2
 parent: ../CLAUDE.md
 members:
   CLAUDE.md: 模块成员与职责导航。
-  InlineScreenshot.swift: 原地截图控制器，协调冻结画面、共用命令与工具栏。
+  InlineScreenshot.swift: 原地截图会话，协调冻结画面、工具栏及选色浮层。
   InlineScreenshotView.swift: 原地截图视图，组合标注画布和选区交互层。
   ScreenshotController.swift: 单帧截图入口，将屏幕像素路由到标注和识别。
   ScrollingCapture.swift: 滚动截图会话，采样、匹配并拼接连续图像。

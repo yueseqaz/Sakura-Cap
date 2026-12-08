@@ -1,4 +1,4 @@
-// [INPUT]: 依赖AVPlayerView、标注画布与 LucideImage。
+// [INPUT]: 依赖 AVPlayerView、标注画布、共享选色器与 LucideImage。
 // [OUTPUT]: 提供媒体预览桥接与特效、标注工具栏。
 // [POS]: 工作台预览组件，连接播放器和画布编辑。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -396,20 +396,11 @@ struct AnnotationFloatingToolbar: View {
                         .frame(width: 90)
                 } else {
                     Text(L("颜色")).font(SettingsAppearance.detailFont)
-                    ForEach([NSColor.systemRed, .systemYellow, .systemBlue, .systemGreen, .white], id: \.self) { color in
-                        Button { model.annotationColor = color } label: {
-                            Circle().fill(Color(nsColor: color))
-                                .frame(width: 14, height: 14)
-                                .padding(3)
-                                .overlay(Circle().stroke(model.annotationColor == color ? Color.accentColor : .clear, lineWidth: 2))
-                        }.buttonStyle(.plain)
-                    }
-                    ColorPicker("", selection: Binding(
-                        get: { Color(nsColor: model.annotationColor) },
-                        set: { model.annotationColor = NSColor($0) }
-                    ))
-                    .labelsHidden()
-                    .frame(width: 24)
+                    ColorPickerControl(color: Binding(
+                        get: { model.annotationCanvas.selectedAnnotation?.color ?? model.annotationColor },
+                        set: { model.annotationColor = $0 }),
+                        onEditingChange: model.annotationCanvas.setColorEditing)
+                        .frame(width: 34, height: 26)
                     if model.annotationTool == .text || model.annotationCanvas.selectedAnnotation?.tool == .text {
                         Text(L("字号")).font(SettingsAppearance.detailFont)
                         Picker(L("字号"), selection: Binding(

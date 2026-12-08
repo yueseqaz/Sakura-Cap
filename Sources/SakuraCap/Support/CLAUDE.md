@@ -18,5 +18,5 @@ members:
   TranslationService.swift: 翻译服务配置及请求，供翻译和聊天共用。
   UpdateChecker.swift: GitHub 版本查询，驱动更新说明与安装入口。
   UpdateInstaller.swift: 更新安装会话，协调下载校验与应用替换。
-  Watermark.swift: 图片和视频共用水印值模型及位图渲染，包含文字、颜色与铺陈样式。
+  Watermark.swift: 图片与视频共用文字水印模型，提供单个及全屏位图渲染与 sRGB 转换。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

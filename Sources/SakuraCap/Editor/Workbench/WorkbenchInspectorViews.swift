@@ -1,4 +1,4 @@
-// [INPUT]: 依赖工作台选择、可撤销编辑命令与原生颜色控件。
+// [INPUT]: 依赖工作台选择、可撤销编辑命令与共享选色器。
 // [OUTPUT]: 提供片段、特效、字幕和水印属性界面。
 // [POS]: 工作台右侧属性面板，绑定当前文档与选择。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -74,11 +74,17 @@ extension WorkbenchView {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel(L("水印文字"))
                 .accessibilityIdentifier("watermark.text")
-            ColorPicker(L("文字颜色"), selection: Binding(
-                get: { Color(nsColor: model.watermark?.color ?? .white) },
-                set: { model.updateWatermark(\.colorHex, to: NSColor($0).hexString) }), supportsOpacity: false)
-                .font(SettingsAppearance.detailFont)
-                .accessibilityIdentifier("watermark.color")
+            HStack {
+                Text(L("文字颜色")).font(SettingsAppearance.detailFont)
+                Spacer()
+                ColorPickerControl(color: Binding(
+                    get: { model.watermark?.color ?? .white },
+                    set: { model.updateWatermark(\.colorHex, to: $0.hexString) }),
+                    onEditingChange: model.setWatermarkColorEditing)
+                    .frame(width: 34, height: 26)
+                    .accessibilityLabel(L("文字颜色"))
+                    .accessibilityIdentifier("watermark.color")
+            }
             if watermark.mode == .single {
                 Picker(L("位置"), selection: watermarkBinding(\.position, fallback: watermark.position)) {
                     ForEach(WatermarkPosition.allCases) { position in Text(position.label).tag(position) }
@@ -120,12 +126,6 @@ extension WorkbenchView {
                         .font(SettingsAppearance.detailFont)
                         .frame(width: 44, alignment: .trailing)
                 }
-            }
-            if watermark.imagePath != nil {
-                Button(L("更换图片")) { model.chooseWatermarkImage() }
-                    .buttonStyle(.bordered)
-                Button(L("移除图片")) { model.updateWatermark(\.imagePath, to: nil) }
-                    .buttonStyle(.bordered)
             }
             Button(L("移除水印"), role: .destructive) { model.removeWatermark() }
                 .buttonStyle(.bordered)

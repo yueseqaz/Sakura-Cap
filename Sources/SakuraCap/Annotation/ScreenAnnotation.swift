@@ -1,4 +1,4 @@
-// [INPUT]: 依赖AnnotationCanvas、颜色选择器与 LucideIcon。
+// [INPUT]: 依赖 AnnotationCanvas、共享选色浮层与 LucideIcon。
 // [OUTPUT]: 提供桌面标注控制器与透明覆盖层。
 // [POS]: 标注模块的桌面绘制入口，协调画布和浮动工具栏。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -15,7 +15,7 @@ final class ScreenAnnotationController: NSObject {
     private var hudContent: NSStackView?
     private var propertyState = ""
     private var toolPicker: NSSegmentedControl?
-    private var colorPicker: AnnotationColorPicker?
+    private var colorPicker: ColorPickerButton?
     private var undoButton: NSButton?
     private var redoButton: NSButton?
     private var clearButton: NSButton?
@@ -102,27 +102,31 @@ final class ScreenAnnotationController: NSObject {
         }
         (overlays.first { $0.frame.contains(NSEvent.mouseLocation) } ?? overlays.first)?.makeKey()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 {
-                self?.close()
-                return nil
-            }
-            if event.modifierFlags.contains(.command),
-               event.charactersIgnoringModifiers?.lowercased() == "z",
-               !(event.window?.firstResponder is NSTextView) {
-                if event.modifierFlags.contains(.shift) {
-                    self?.editingCanvas()?.redo()
-                } else {
-                    self?.editingCanvas()?.undo()
-                }
-                return nil
-            }
-            return event
+            guard let self else { return event }
+            return self.handleKeyDown(event)
         }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.close() }
         }
+    }
+
+    func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard isActive else { return event }
+        if event.keyCode == 53 {
+            if colorPicker?.popover?.isShown == true { colorPicker?.closePalette() }
+            else { close() }
+            return nil
+        }
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "z",
+           !(event.window?.firstResponder is NSTextView) {
+            if event.modifierFlags.contains(.shift) { editingCanvas()?.redo() }
+            else { editingCanvas()?.undo() }
+            return nil
+        }
+        return event
     }
 
     private func makeToolbar() {
@@ -153,10 +157,13 @@ final class ScreenAnnotationController: NSObject {
         shapeFillSegment = shapeFill
         updateShapeFillControl(for: .rectangle)
 
-        let color = AnnotationColorPicker()
+        let color = ColorPickerButton()
         color.onSelect = { [weak self] chosen in
             guard let self else { return }
             self.canvases.forEach { $0.applyColor(chosen) }
+        }
+        color.onEditingChange = { [weak self] active in
+            self?.canvases.forEach { $0.setColorEditing(active) }
         }
         colorPicker = color
         let undo = iconButton(.undo2, L("撤销"), #selector(undoTapped))
@@ -425,6 +432,9 @@ final class ScreenAnnotationController: NSObject {
 
     private func refreshControls() {
         toolPicker?.isEnabled = !passingThrough
+        if let canvas = editingCanvas() {
+            colorPicker?.selectedColor = canvas.selectedAnnotation?.color ?? canvas.color
+        }
         colorPicker?.isEnabled = !passingThrough
         let mosaic = tools.indices.contains(toolPicker?.selectedSegment ?? -1)
             && tools[toolPicker!.selectedSegment] == .mosaic
@@ -473,6 +483,7 @@ final class ScreenAnnotationController: NSObject {
     }
 
     func close() {
+        colorPicker?.closePalette()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }

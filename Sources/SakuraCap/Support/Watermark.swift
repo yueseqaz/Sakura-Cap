@@ -1,5 +1,5 @@
-// [INPUT]: 依赖 AppKit 字形、图片与 CoreImage 图层合成。
-// [OUTPUT]: 提供水印值配置、颜色转换与透明位图渲染。
+// [INPUT]: 依赖 AppKit 字形与 CoreImage 图层合成。
+// [OUTPUT]: 提供文字水印配置、颜色转换与透明位图渲染。
 // [POS]: 图片标注与视频工作台共用的水印模型及渲染入口。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
@@ -55,7 +55,6 @@ enum WatermarkPosition: String, CaseIterable, Identifiable {
 /// 渲染层只保存可持久化的值，避免把 NSColor/NSImage 放进剪辑文档。
 struct WatermarkConfiguration: Equatable {
     var text: String = "Sakura-Cap"
-    var imagePath: String?
     var mode: WatermarkMode = .single
     var position: WatermarkPosition = .bottomRight
     /// Set when the watermark is dragged directly on the annotation canvas.
@@ -82,7 +81,7 @@ enum WatermarkRenderer {
     /// shared by the editor preview and AVVideoComposition so exports match previews.
     static func image(for config: WatermarkConfiguration, size: CGSize) -> CGImage? {
         guard config.enabled, size.width >= 1, size.height >= 1,
-              !config.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || config.imagePath != nil else {
+              !config.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
         let width = max(1, Int(size.width.rounded()))
@@ -152,14 +151,8 @@ enum WatermarkRenderer {
                                      weight: NSFont.Weight(rawValue: max(-1, min(1, config.fontWeight))))
         let text = config.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let textSize = text.isEmpty ? .zero : (text as NSString).size(withAttributes: [.font: font])
-        var width = textSize.width
-        var height = textSize.height
-        if let path = config.imagePath, NSImage(contentsOfFile: path) != nil {
-            let imageHeight = max(12, config.fontSize * config.scale * 1.2)
-            width += imageHeight + (text.isEmpty ? 0 : 8)
-            height = max(height, imageHeight)
-        }
-        return CGSize(width: max(1, width + config.padding * 2), height: max(1, height + config.padding * 2))
+        return CGSize(width: max(1, textSize.width + config.padding * 2),
+                      height: max(1, textSize.height + config.padding * 2))
     }
 
     private static func drawMark(_ config: WatermarkConfiguration, in rect: CGRect, context: NSGraphicsContext) {
@@ -171,15 +164,9 @@ enum WatermarkRenderer {
         context.cgContext.concatenate(CGAffineTransform(a: 1, b: 0, c: shear, d: 1, tx: 0, ty: 0))
         context.cgContext.translateBy(x: -center.x, y: -center.y)
         let alpha = min(1, max(0, config.opacity))
-        var x = rect.minX + config.padding
+        let x = rect.minX + config.padding
         let font = NSFont.systemFont(ofSize: max(8, config.fontSize * config.scale),
                                      weight: NSFont.Weight(rawValue: max(-1, min(1, config.fontWeight))))
-        if let path = config.imagePath, let image = NSImage(contentsOfFile: path) {
-            let h = max(12, config.fontSize * config.scale * 1.2)
-            image.draw(in: CGRect(x: x, y: rect.midY - h / 2, width: h, height: h),
-                       from: .zero, operation: .sourceOver, fraction: alpha)
-            x += h + 8
-        }
         let text = config.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
             let attrs: [NSAttributedString.Key: Any] = [
@@ -210,6 +197,6 @@ extension NSColor {
         let g = CGFloat((number >> (value.count == 8 ? 16 : 8)) & 0xFF) / divisor
         let b = CGFloat((number >> (value.count == 8 ? 8 : 0)) & 0xFF) / divisor
         let a = value.count == 8 ? CGFloat(number & 0xFF) / divisor : 1
-        self.init(calibratedRed: r, green: g, blue: b, alpha: a)
+        self.init(srgbRed: r, green: g, blue: b, alpha: a)
     }
 }

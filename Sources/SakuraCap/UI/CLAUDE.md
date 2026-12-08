@@ -4,6 +4,9 @@ parent: ../CLAUDE.md
 members:
   CLAUDE.md: 模块成员与职责导航。
   AudioHUD.swift: 录音悬浮条，订阅录音计时与波形，承载暂停和停止。
+  ColorSelection.swift: sRGB 与 HSV 选色状态，持久化最近六色。
+  ColorPaletteView.swift: 常用色、连续色板与色相条，发出颜色手势边界。
+  ColorPickerButton.swift: 共享选色浮层入口，桥接 AppKit 与 SwiftUI。
   ColorPickerOverlay.swift: 全局取色覆盖层，采样显示器像素并复制 HEX。
   CountdownOverlay.swift: 录制倒计时覆盖层，在采集写入前呈现。
   FPSOverlay.swift: 录制帧率悬浮提示，订阅实时采集统计。
@@ -15,7 +18,7 @@ members:
   LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。
   Motion.swift: AppKit 与 SwiftUI 共用动效，响应系统减弱动态效果设置。
   OnboardingWindow.swift: 欢迎引导窗口，展示权限状态与功能入口。
-  PanelView.swift: 设置主视图，组合导航、录制、权限与通用分区。
+  PanelView.swift: 设置主视图，组合导航、录制、权限及共享选色入口。
   PanelView+Services.swift: 翻译与 MiMo 设置，承载密钥、音色、风格和试听。
   PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
   RecordingHUD.swift: 录制控制条，承载准备状态、设备菜单与录制命令。

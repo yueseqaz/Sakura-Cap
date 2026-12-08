@@ -1,3 +1,7 @@
+// [INPUT]: 依赖 AppKit、标注值模型与文字水印渲染。
+// [OUTPUT]: 提供共享画布、坐标、选中状态与撤销快照。
+// [POS]: 图片、桌面和视频标注的画布入口，连接交互与绘制扩展。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -22,6 +26,8 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
             needsDisplay = true
         }
     }
+    var colorEditing = false
+    var colorEditHasSnapshot = false
     var color: NSColor = .systemRed
     var mosaicStyle: MosaicStyle = .pixelate
     var mosaicStrength: CGFloat = 4
@@ -406,6 +412,17 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         onChange?()
     }
 
+    func setColorEditing(_ active: Bool) {
+        colorEditing = active
+        colorEditHasSnapshot = false
+    }
+
+    func pushColorUndo() {
+        guard !colorEditing || !colorEditHasSnapshot else { return }
+        pushUndo()
+        if colorEditing { colorEditHasSnapshot = true }
+    }
+
     // MARK: 撤销 / 重做
 
     func snapshot(restoringExportRegion: Bool = false) -> Snapshot {
@@ -462,12 +479,14 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     func undo() {
+        setColorEditing(false)
         guard let last = undoStack.popLast() else { return }
         redoStack.append(snapshot(restoringExportRegion: last.restoresExportRegion))
         restore(last)
     }
 
     func redo() {
+        setColorEditing(false)
         guard let next = redoStack.popLast() else { return }
         undoStack.append(snapshot(restoringExportRegion: next.restoresExportRegion))
         restore(next)

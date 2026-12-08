@@ -1,3 +1,7 @@
+// [INPUT]: 依赖画布坐标、标注几何与文字水印配置。
+// [OUTPUT]: 提供鼠标编辑、形状命中与属性变更。
+// [POS]: 共享标注画布交互层，颜色拖动复用画布撤销事务。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 extension AnnotationCanvas {
@@ -149,22 +153,18 @@ extension AnnotationCanvas {
 
     func applyColor(_ c: NSColor) {
         color = c
-        var didChange = false
-        if var currentWatermark = watermark, currentWatermark.colorHex != c.hexString {
-            currentWatermark.colorHex = c.hexString
-            pushUndo()
-            watermark = currentWatermark
-            didChange = true
-        }
-        if let index = selectedIndex, annotations.indices.contains(index) {
-            pushUndo()
+        if watermarkEditing {
+            guard var value = watermark, value.colorHex != c.hexString else { return }
+            pushColorUndo()
+            value.colorHex = c.hexString
+            watermark = value
+        } else if let index = selectedIndex, annotations.indices.contains(index),
+                  !annotations[index].color.isEqual(c) {
+            pushColorUndo()
             annotations[index].color = c
-            didChange = true
-        }
-        if didChange {
-            needsDisplay = true
-            onChange?()
-        }
+        } else { return }
+        needsDisplay = true
+        onChange?()
     }
 
     func applyLineWidth(_ w: CGFloat) {
@@ -264,7 +264,7 @@ extension AnnotationCanvas {
             panStartOffset = panOffset
             return
         }
-        if watermarkEditing, let config = watermark {
+        if watermarkEditing, let config = watermark, config.mode == .single {
             let rect = watermarkRect(config)
             let center = CGPoint(x: rect.midX, y: rect.midY)
             let radius = 14 / max(displayScale, 0.01)

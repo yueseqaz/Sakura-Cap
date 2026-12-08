@@ -50,13 +50,10 @@
 "旋转" = "Rotation";
 "平铺间距" = "Tile spacing";
 "颜色" = "Color";
-"选择图片水印…" = "Choose image watermark…";
 "清除" = "Clear";
 "未选择图片（可选）" = "No image selected (optional)";
-"文字和图片可以同时使用；全屏水印会按斜向网格铺满画面。" = "Text and images can be combined; full-screen watermarks tile diagonally across the canvas.";
 "应用" = "Apply";
 "移除水印" = "Remove watermark";
-"添加文字或图片水印" = "Add a text or image watermark";
 "编辑水印" = "Edit watermark";
 
 /* 悬浮控制条 / 状态 */
@@ -334,7 +331,6 @@
 "输入标注文字" = "Enter annotation text";
 "圆圈" = "Circle";
 "标注颜色" = "Annotation color";
-"输入颜色 HEX" = "Enter color HEX";
 "放大镜：拖出圆形区域，将其中的图片放大 2 倍" = "Magnifier: drag a circle to enlarge the image inside 2×";
 "红色" = "Red";
 "橙色" = "Orange";
@@ -977,10 +973,7 @@
 "实心椭圆" = "Filled Ellipse";
 "空心矩形" = "Outline Rectangle";
 "实心矩形" = "Filled Rectangle";
-"更换图片" = "Change Image";
-"选择图片水印" = "Choose Image Watermark";
 "添加或切换水印" = "Add or Switch Watermark";
-"图片水印" = "Image Watermark";
 
 /* 字幕配音（TTS） */
 "增强" = "Premium";
@@ -1038,7 +1031,6 @@
 "放弃" = "Discard";
 "放弃当前标注吗？" = "Discard Current Annotations?";
 "未命名窗口" = "Untitled Window";
-"格式无效，请输入 6 位 HEX（如 #FF3B30）" = "Invalid format. Enter a 6-digit HEX (e.g. #FF3B30)";
 "正在准备采集…" = "Preparing capture…";
 "正在加载媒体…" = "Loading media…";
 "正在加载音频…" = "Loading audio…";
@@ -1100,3 +1092,11 @@
 "请先在设置中填写 MiMo API Key" = "Enter your MiMo API Key in Settings first";
 "配音风格" = "Voice Style";
 "使用 MiMo-V2.5-TTS 生成配音；字幕与风格指令发送至小米 MiMo，密钥仅保存在本机。" = "Uses MiMo-V2.5-TTS. Captions and style instructions are sent to Xiaomi MiMo; your key is stored locally.";
+"选择颜色" = "Choose color";
+"常用颜色" = "Common colors";
+"最近使用" = "Recent colors";
+"最近颜色 %d" = "Recent color %d";
+"选择后会保留最近用色" = "Your recent colors appear here";
+"深浅与鲜艳程度" = "Saturation and brightness";
+"色相" = "Hue";
+"鲜艳程度 %d%%，亮度 %d%%" = "Saturation %d%%, brightness %d%%";

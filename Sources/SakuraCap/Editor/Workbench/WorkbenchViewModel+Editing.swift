@@ -422,27 +422,16 @@ extension WorkbenchViewModel {
         var config = document.watermark ?? WatermarkConfiguration()
         config.mode = mode
         config.colorHex = config.colorHex.isEmpty ? "#FFFFFF" : config.colorHex
-        if config.text.isEmpty && config.imagePath == nil { config.text = "Sakura-Cap" }
+        if config.text.isEmpty { config.text = "Sakura-Cap" }
         pushUndo()
         document.watermark = config
         selectWatermark()
     }
 
-    func chooseWatermarkImage() {
-        guard !isAudioOnly else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.message = L("选择图片水印")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        finishAnnotationSelection(commit: true)
-        var config = document.watermark ?? WatermarkConfiguration()
-        config.mode = .single
-        config.imagePath = url.path
-        config.text = ""
-        pushUndo()
-        document.watermark = config
-        selectWatermark()
+    func setWatermarkColorEditing(_ active: Bool) {
+        watermarkColorEditing = active
+        watermarkColorHasSnapshot = false
+        watermarkUndoKey = nil
     }
 
     func selectWatermark() {
@@ -456,7 +445,9 @@ extension WorkbenchViewModel {
     func updateWatermark<Value: Equatable>(_ keyPath: WritableKeyPath<WatermarkConfiguration, Value>, to value: Value) {
         guard var watermark = document.watermark, watermark[keyPath: keyPath] != value else { return }
         let now = Date.timeIntervalSinceReferenceDate
-        if watermarkUndoKey != keyPath || now - watermarkUndoTime > Self.watermarkUndoInterval {
+        if keyPath == \WatermarkConfiguration.colorHex, watermarkColorEditing {
+            if !watermarkColorHasSnapshot { pushUndo(); watermarkColorHasSnapshot = true }
+        } else if watermarkUndoKey != keyPath || now - watermarkUndoTime > Self.watermarkUndoInterval {
             pushUndo()
         }
         watermarkUndoKey = keyPath

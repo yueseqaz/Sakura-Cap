@@ -1,4 +1,4 @@
-// [INPUT]: 依赖 PanelViewModel、服务设置扩展、应用设置与 LucideImage。
+// [INPUT]: 依赖设置模型、服务扩展、Lucide 与共享选色器。
 // [OUTPUT]: 提供设置分区导航与即时配置界面。
 // [POS]: UI 的设置主视图，连接录制、服务与权限配置。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -315,9 +315,10 @@ struct PanelView: View {
                 Toggle("显示点击标记", isOn: $settings.clickIndicatorEnabled)
                 if settings.clickIndicatorEnabled {
                     settingRow("颜色") {
-                        ColorPicker("颜色", selection: Binding(
-                            get: { settings.indicatorColor }, set: { settings.indicatorColor = $0 }
-                        ), supportsOpacity: false).labelsHidden()
+                        ColorPickerControl(color: Binding(
+                            get: { NSColor(settings.indicatorColor) },
+                            set: { settings.indicatorColor = Color(nsColor: $0) }
+                        )).frame(width: 34, height: 26)
                     }
                     sliderRow("大小", value: $settings.indicatorSize, range: 36...100, step: 4,
                               text: "\(Int(settings.indicatorSize))", width: 30)

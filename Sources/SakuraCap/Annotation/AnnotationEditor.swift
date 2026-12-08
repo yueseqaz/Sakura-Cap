@@ -1,6 +1,6 @@
-// [INPUT]: 依赖AnnotationCanvas、共用命令与 LucideIcon。
+// [INPUT]: 依赖 AnnotationCanvas、共享选色器与截图命令。
 // [OUTPUT]: 提供图片来源、编辑器控制器与独立标注窗口。
-// [POS]: 独立图片标注入口，与原地截图共用画布和命令。
+// [POS]: 独立图片标注入口，承载单个与全屏文字水印编辑。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
@@ -44,7 +44,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     private let mosaicStrengthLabel = NSTextField(labelWithString: L("程度"))
     private let mosaicStrengthSlider = NSSlider()
     private let mosaicStrengthValue = NSTextField(labelWithString: "4")
-    private let colorPicker = AnnotationColorPicker()
+    private let colorPicker = ColorPickerButton()
     private let undoButton = NSButton()
     private let redoButton = NSButton()
     private let widthLabel = NSTextField(labelWithString: L("粗细"))
@@ -53,8 +53,10 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     private let fontSizeLabel = NSTextField(labelWithString: L("字号"))
     private let fontSizeSlider = NSSlider()
     private let fontSizeValue = NSTextField(labelWithString: "24")
-    // 水印参数条：文字输入 + 旋转（360°）+ 大小（与标注字号同档位）
+    // 水印参数条分为内容与样式两行，适配短窗口及本地化文案。
+    private let watermarkControls = NSStackView()
     private let watermarkTextField = NSTextField()
+    private let watermarkMode = NSSegmentedControl()
     private let rotationLabel = NSTextField(labelWithString: L("旋转"))
     private let rotationSlider = NSSlider()
     private let rotationValue = NSTextField(labelWithString: "0°")
@@ -87,6 +89,10 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         })
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, colorPicker.popover?.isShown == true {
+            colorPicker.closePalette()
+            return
+        }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
             if modifiers.contains(.shift) { canvas.redo() } else { canvas.undo() }
@@ -227,6 +233,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         toolSegment.action = #selector(toolChanged)
 
         colorPicker.onSelect = { [weak self] color in self?.canvas.applyColor(color) }
+        colorPicker.onEditingChange = { [weak self] active in self?.canvas.setColorEditing(active) }
 
         configure(undoButton, icon: .undo2, action: #selector(undoTapped), label: L("撤销"))
         configure(redoButton, icon: .redo2, action: #selector(redoTapped), label: L("重做"))
@@ -361,14 +368,25 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         watermarkTextField.target = self
         watermarkTextField.action = #selector(watermarkTextChanged)
         watermarkTextField.delegate = self
-        watermarkTextField.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        watermarkTextField.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        watermarkMode.segmentCount = WatermarkMode.allCases.count
+        watermarkMode.trackingMode = .selectOne
+        watermarkMode.segmentStyle = .rounded
+        for (index, mode) in WatermarkMode.allCases.enumerated() {
+            watermarkMode.setLabel(mode.label, forSegment: index)
+            watermarkMode.setWidth(0, forSegment: index)
+        }
+        watermarkMode.target = self
+        watermarkMode.action = #selector(watermarkModeChanged)
+        watermarkMode.setAccessibilityLabel(L("水印模式"))
+        watermarkMode.identifier = NSUserInterfaceItemIdentifier("watermark.mode")
 
         rotationSlider.minValue = -180
         rotationSlider.maxValue = 180
         rotationSlider.doubleValue = 0
         rotationSlider.target = self
         rotationSlider.action = #selector(watermarkRotationChanged(_:))
-        rotationSlider.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        rotationSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
         rotationValue.widthAnchor.constraint(equalToConstant: 44).isActive = true
 
         sizeSlider.minValue = 12
@@ -376,7 +394,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         sizeSlider.doubleValue = 32
         sizeSlider.target = self
         sizeSlider.action = #selector(watermarkSizeChanged(_:))
-        sizeSlider.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        sizeSlider.widthAnchor.constraint(equalToConstant: 90).isActive = true
         sizeValue.widthAnchor.constraint(equalToConstant: 34).isActive = true
 
         removeWatermarkButton.bezelStyle = .rounded
@@ -384,8 +402,16 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         removeWatermarkButton.target = self
         removeWatermarkButton.action = #selector(removeWatermarkTapped)
 
-        let stack = NSStackView(views: [watermarkTextField, rotationLabel, rotationSlider, rotationValue,
-                                        sizeLabel, sizeSlider, sizeValue, removeWatermarkButton,
+        let contentControls = NSStackView(views: [watermarkMode, watermarkTextField, removeWatermarkButton])
+        let styleControls = NSStackView(views: [rotationLabel, rotationSlider, rotationValue,
+                                               sizeLabel, sizeSlider, sizeValue])
+        for controls in [contentControls, styleControls] { controls.spacing = 6 }
+        watermarkControls.orientation = .vertical
+        watermarkControls.alignment = .leading
+        watermarkControls.spacing = 6
+        watermarkControls.addArrangedSubview(contentControls)
+        watermarkControls.addArrangedSubview(styleControls)
+        let stack = NSStackView(views: [watermarkControls,
                                         shapeFillSegment,
                                         mosaicLabel, mosaicSegment, mosaicStrengthLabel,
                                         mosaicStrengthSlider, mosaicStrengthValue,
@@ -476,6 +502,8 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     }
 
     private func refresh() {
+        colorPicker.selectedColor = canvas.watermarkEditing ? (canvas.watermark?.color ?? canvas.color)
+            : (canvas.selectedAnnotation?.color ?? canvas.color)
         ocrButton.isEnabled = !actions.isOCRBusy
         barcodeButton.isEnabled = !actions.isBarcodeBusy
         translateButton.isEnabled = !actions.isTranslationBusy
@@ -521,6 +549,8 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         fontSizeLabel.isHidden = !showText
         fontSizeSlider.isHidden = !showText
         fontSizeValue.isHidden = !showText
+        watermarkControls.isHidden = !showWatermark
+        watermarkMode.isHidden = !showWatermark
         watermarkTextField.isHidden = !showWatermark
         rotationLabel.isHidden = !showWatermark
         rotationSlider.isHidden = !showWatermark
@@ -530,6 +560,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         sizeValue.isHidden = !showWatermark
         removeWatermarkButton.isHidden = !showWatermark
         if showWatermark, let watermark = canvas.watermark {
+            watermarkMode.selectedSegment = WatermarkMode.allCases.firstIndex(of: watermark.mode) ?? 0
             // 正在输入时不回写字符串，避免光标被打断
             if watermarkTextField.currentEditor() == nil {
                 watermarkTextField.stringValue = watermark.text
@@ -540,7 +571,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
             sizeValue.stringValue = "\(Int(watermark.fontSize.rounded()))"
         }
         let needsOptions = showWatermark || showShape || showMosaic || showWidth || showText
-        let targetOptionsHeight: CGFloat = needsOptions ? 44 : 0
+        let targetOptionsHeight: CGFloat = showWatermark ? 76 : (needsOptions ? 44 : 0)
         if optionsRowHeightConstraint?.constant != targetOptionsHeight {
             if isVisible && !Motion.reduceMotion {
                 if needsOptions { optionsBar.isHidden = false }
@@ -644,12 +675,19 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
             if canvas.watermark == nil {
                 var config = WatermarkConfiguration()
                 config.colorHex = canvas.color.hexString
-                config.mode = .tiled
                 if config.text.isEmpty { config.text = "Sakura-Cap" }
                 canvas.applyWatermark(config)
             }
             canvas.beginWatermarkEditing()
         }
+        refresh()
+    }
+
+    @objc private func watermarkModeChanged() {
+        guard var config = canvas.watermark,
+              let mode = WatermarkMode.allCases[safe: watermarkMode.selectedSegment] else { return }
+        config.mode = mode
+        canvas.applyWatermark(config)
         refresh()
     }
 

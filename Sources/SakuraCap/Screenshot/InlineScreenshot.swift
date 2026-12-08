@@ -1,4 +1,4 @@
-// [INPUT]: 依赖InlineScreenshotView、共用标注命令与 LucideIcon。
+// [INPUT]: 依赖原地截图视图、共用命令与共享选色浮层。
 // [OUTPUT]: 提供原地截图控制器与浮动工具栏。
 // [POS]: Screenshot 的冻结画面标注入口，协调多屏和识别会话。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -34,7 +34,7 @@ final class InlineScreenshotController: NSObject {
     private var eyedropperButton: NSButton?
     private var measureButton: NSButton?
     private var zoomLabel: NSTextField?
-    private var colorPicker: AnnotationColorPicker?
+    private var colorPicker: ColorPickerButton?
     private var widthSlider: NSSlider?
     private var fontSizeSlider: NSSlider?
     private var fontSizeValue: NSTextField?
@@ -149,6 +149,10 @@ final class InlineScreenshotController: NSObject {
     }
 
     func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+        if event.keyCode == 53, colorPicker?.popover?.isShown == true {
+            colorPicker?.closePalette()
+            return nil
+        }
         guard let window = event.window,
               self.windows.contains(where: { $0 === window }) || self.panels.contains(where: { $0 === window }) else { return event }
         let canvas = self.activeView?.canvas
@@ -195,6 +199,7 @@ final class InlineScreenshotController: NSObject {
 
     private func activate(_ view: InlineScreenshotView) {
         if activeView !== view {
+            colorPicker?.closePalette()
             activeView?.canvas.finishTextEditing()
             activeView?.setSelection(nil, notify: false)
             activeView = view
@@ -230,8 +235,6 @@ final class InlineScreenshotController: NSObject {
             commands.askAIButton = quickButtons[safe: 3]
             actions = commands
             colorPicker?.selectedColor = view.canvas.color
-            colorPicker?.willPresentDialog = commands.suspend
-            colorPicker?.didDismissDialog = commands.resume
             view.canvas.onRecognitionSelection = { [weak commands, weak view] action, rect in
                 view?.setRecognitionSelectionActive(false)
                 commands?.recognize(action, in: rect)
@@ -330,8 +333,9 @@ final class InlineScreenshotController: NSObject {
         }
         quickRail = panel(rail, identifier: "inline.quick")
 
-        let color = AnnotationColorPicker()
+        let color = ColorPickerButton()
         color.onSelect = { [weak self] value in self?.activeView?.canvas.applyColor(value) }
+        color.onEditingChange = { [weak self] active in self?.activeView?.canvas.setColorEditing(active) }
         colorPicker = color
         let width = NSSlider(value: 4, minValue: 1, maxValue: 20, target: self, action: #selector(widthChanged(_:)))
         width.widthAnchor.constraint(equalToConstant: 100).isActive = true
@@ -706,6 +710,7 @@ final class InlineScreenshotController: NSObject {
     }
 
     func close() {
+        colorPicker?.closePalette()
         sessionID = UUID()
         preparing = false
         suspensionCount = 0

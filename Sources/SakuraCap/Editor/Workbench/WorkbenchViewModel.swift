@@ -119,6 +119,8 @@ final class WorkbenchViewModel: ObservableObject {
     var watermarkUndoKey: PartialKeyPath<WatermarkConfiguration>?
     var watermarkUndoTime: TimeInterval = 0
     static let watermarkUndoInterval: TimeInterval = 0.7
+    var watermarkColorEditing = false
+    var watermarkColorHasSnapshot = false
 
     private var undoStack: [WorkbenchDocument] = []
     private var redoStack: [WorkbenchDocument] = []
@@ -262,7 +264,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func undo() {
-        watermarkUndoKey = nil
+        setWatermarkColorEditing(false)
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(document)
         document = previous
@@ -274,7 +276,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     func redo() {
-        watermarkUndoKey = nil
+        setWatermarkColorEditing(false)
         guard let next = redoStack.popLast() else { return }
         undoStack.append(document)
         document = next
