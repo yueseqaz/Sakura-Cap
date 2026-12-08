@@ -1,4 +1,8 @@
 #!/bin/bash
+# [INPUT]: 依赖图像工具、取色覆盖层与 Lucide 适配层。
+# [OUTPUT]: 编译并运行中英文工具窗口回归。
+# [POS]: Scripts 的图像转换与取色验证入口。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TEMP_DIR="$(mktemp -d)"
@@ -6,6 +10,7 @@ trap 'rm -rf "$TEMP_DIR"' EXIT
 swift build --product SakuraWebP
 BIN_DIR="$(swift build --show-bin-path)"
 swiftc -parse-as-library -framework SwiftUI -I ThirdParty/libwebp/include \
+    Sources/SakuraCap/UI/LucideIcon{,Data}.swift \
     Sources/SakuraCap/UI/Motion.swift \
     Sources/SakuraCap/UI/SettingsAppearance.swift \
     Sources/SakuraCap/Platform/WindowPresentation.swift \

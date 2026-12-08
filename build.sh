@@ -1,4 +1,8 @@
 #!/bin/bash
+# [INPUT]: 依赖Swift 构建目标、图标校验与应用资源。
+# [OUTPUT]: 编译、组装并签名本地应用。
+# [POS]: 仓库的应用构建入口，供本地交付和 CI 调用。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 set -euo pipefail
 
 # ============================================================
@@ -30,6 +34,9 @@ CONTENTS="$APP_DIR/Contents"
 
 echo "==> 本地化对账（en/ja 键集合、代码引用、格式占位符）"
 python3 Scripts/verify_localization.py
+
+echo "==> Lucide 图标对账（上游矢量、生成清单、原生图标入口）"
+python3 Scripts/verify_lucide_icons.py
 
 echo "==> swift build -c release"
 swift build -c release
@@ -85,6 +92,10 @@ sips -s format tiff -s formatOptions lzw \
 # WebP 静态链接进主程序，随包保留上游版权与专利授权声明。
 mkdir -p "$CONTENTS/Resources/ThirdParty/libwebp"
 cp ThirdParty/libwebp/{COPYING,PATENTS,AUTHORS} "$CONTENTS/Resources/ThirdParty/libwebp/"
+
+# Lucide 矢量内嵌于可执行文件，版权声明随签名应用离线分发。
+mkdir -p "$CONTENTS/Resources/ThirdParty/lucide"
+cp ThirdParty/lucide/{LICENSE,README.md} "$CONTENTS/Resources/ThirdParty/lucide/"
 
 # ---- 签名 ----
 SIGN_IDENTITY="${SIGN_IDENTITY:-auto}"

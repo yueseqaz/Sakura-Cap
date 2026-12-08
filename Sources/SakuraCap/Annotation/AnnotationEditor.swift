@@ -1,6 +1,6 @@
-// [INPUT]: 依赖 AnnotationCanvas、AnnotationEditorActions 与 WindowPresentation。
+// [INPUT]: 依赖AnnotationCanvas、共用命令与 LucideIcon。
 // [OUTPUT]: 提供图片来源、编辑器控制器与独立标注窗口。
-// [POS]: 标注模块的独立窗口入口，新截图默认置顶，与原地截图共用画布和命令。
+// [POS]: 独立图片标注入口，与原地截图共用画布和命令。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
@@ -217,7 +217,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         toolSegment.segmentStyle = .rounded
         toolSegment.selectedSegmentBezelColor = .controlAccentColor
         for (index, tool) in allTools.enumerated() {
-            let image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label)
+            let image = tool.icon.image(accessibilityDescription: tool.label)
             toolSegment.setImage(image, forSegment: index)
             toolSegment.setWidth(30, forSegment: index)
             toolSegment.setToolTip(tool.label, forSegment: index)
@@ -228,35 +228,35 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
 
         colorPicker.onSelect = { [weak self] color in self?.canvas.applyColor(color) }
 
-        configure(undoButton, symbol: "arrow.uturn.backward", action: #selector(undoTapped), label: L("撤销"))
-        configure(redoButton, symbol: "arrow.uturn.forward", action: #selector(redoTapped), label: L("重做"))
-        configure(deleteButton, symbol: "trash", action: #selector(deleteTapped), label: L("删除选中标注"))
+        configure(undoButton, icon: .undo2, action: #selector(undoTapped), label: L("撤销"))
+        configure(redoButton, icon: .redo2, action: #selector(redoTapped), label: L("重做"))
+        configure(deleteButton, icon: .trash2, action: #selector(deleteTapped), label: L("删除选中标注"))
 
         let copyButton = NSButton()
-        configure(copyButton, symbol: "doc.on.doc", action: #selector(copyTapped), label: L("拷贝"))
-        configure(clearButton, symbol: "eraser", action: #selector(clearTapped), label: L("清空"))
+        configure(copyButton, icon: .copy, action: #selector(copyTapped), label: L("拷贝"))
+        configure(clearButton, icon: .eraser, action: #selector(clearTapped), label: L("清空"))
 
         let zoomOutButton = NSButton()
-        configure(zoomOutButton, symbol: "minus.magnifyingglass", action: #selector(zoomOutTapped), label: L("缩小"))
+        configure(zoomOutButton, icon: .zoomOut, action: #selector(zoomOutTapped), label: L("缩小"))
         let zoomInButton = NSButton()
-        configure(zoomInButton, symbol: "plus.magnifyingglass", action: #selector(zoomInTapped), label: L("放大"))
+        configure(zoomInButton, icon: .zoomIn, action: #selector(zoomInTapped), label: L("放大"))
         let fitButton = NSButton()
-        configure(fitButton, symbol: "arrow.up.left.and.arrow.down.right", action: #selector(fitTapped), label: L("适应"))
+        configure(fitButton, icon: .maximize, action: #selector(fitTapped), label: L("适应"))
         let pinButton = NSButton()
-        configure(pinButton, symbol: "pin", action: #selector(pinTapped), label: L("定住"))
-        configure(watermarkButton, symbol: "seal.fill", action: #selector(watermarkTapped))
+        configure(pinButton, icon: .pin, action: #selector(pinTapped), label: L("定住"))
+        configure(watermarkButton, icon: .badge, action: #selector(watermarkTapped))
         watermarkButton.toolTip = L("水印")
         watermarkButton.setAccessibilityLabel(L("水印"))
-        configure(eyedropperButton, symbol: "eyedropper", action: #selector(eyedropperTapped))
+        configure(eyedropperButton, icon: .pipette, action: #selector(eyedropperTapped))
         eyedropperButton.toolTip = L("吸管：点击图片取色并复制 HEX")
-        configure(measureButton, symbol: "ruler", action: #selector(measureTapped))
+        configure(measureButton, icon: .ruler, action: #selector(measureTapped))
         measureButton.toolTip = L("测量：点击两个点量距离（像素）")
-        configure(magnifierButton, symbol: "sparkle.magnifyingglass", action: #selector(magnifierTapped))
+        configure(magnifierButton, icon: .scanSearch, action: #selector(magnifierTapped))
         magnifierButton.toolTip = L("放大镜：拖出圆形区域，将其中的图片放大 2 倍")
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         zoomLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let saveButton = NSButton()
-        configure(saveButton, symbol: "square.and.arrow.down", action: #selector(saveTapped), label: L("保存"))
+        configure(saveButton, icon: .download, action: #selector(saveTapped), label: L("保存"))
         saveButton.keyEquivalent = "\r"
         // 主操作用强调色，弥补图标化后文字主按钮失去的视觉分量
         saveButton.contentTintColor = SettingsAppearance.accent
@@ -266,7 +266,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         case .existingFile:
             discardImageButton.toolTip = L("关闭标注窗口，不保存本次修改；原文件不会被删除")
         }
-        configure(discardImageButton, symbol: "xmark", action: #selector(discardImageTapped),
+        configure(discardImageButton, icon: .x, action: #selector(discardImageTapped),
                   label: source == .newCapture ? L("删除截图") : L("放弃编辑"))
 
         let spacer = NSView()
@@ -410,15 +410,14 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         SettingsAppearance.applySurface(to: panel, fill: SettingsAppearance.sidebar,
                                         border: SettingsAppearance.separator)
 
-        for (button, symbol, label, action) in [
-            (ocrButton, "text.viewfinder", L("取字"), #selector(ocrTapped)),
-            (barcodeButton, "qrcode.viewfinder", L("二维码"), #selector(barcodeTapped)),
-            (translateButton, "character.bubble", L("翻译"), #selector(translateTapped)),
-            (askAIButton, "sparkles", L("问 AI"), #selector(askAITapped)),
-            (uploadButton, "icloud.and.arrow.up", L("上传图床"), #selector(uploadTapped)),
+        for (button, icon, label, action) in [
+            (ocrButton, LucideIcon.scanText, L("取字"), #selector(ocrTapped)),
+            (barcodeButton, .scanQrCode, L("二维码"), #selector(barcodeTapped)),
+            (translateButton, .languages, L("翻译"), #selector(translateTapped)),
+            (askAIButton, .sparkles, L("问 AI"), #selector(askAITapped)),
+            (uploadButton, .cloudUpload, L("上传图床"), #selector(uploadTapped)),
         ] {
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 17, weight: .regular))
+            button.image = icon.image(size: 17, accessibilityDescription: label)
             // Keep the narrow action rail icon-only.  The tooltip and accessibility
             // label still provide the action name without letting text collide with
             // neighboring controls on compact or resized editor windows.
@@ -452,8 +451,8 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         return panel
     }
 
-    private func configure(_ button: NSButton, symbol: String, action: Selector, label: String? = nil) {
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+    private func configure(_ button: NSButton, icon: LucideIcon, action: Selector, label: String? = nil) {
+        button.image = icon.image(accessibilityDescription: label)
         button.bezelStyle = .rounded
         button.imagePosition = .imageOnly
         SettingsAppearance.styleToolbarButton(button)
@@ -467,10 +466,10 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     }
 
     private func updateShapeFillControl(for tool: AnnotationTool) {
-        let names = tool == .ellipse ? ["circle", "circle.fill"] : ["rectangle", "rectangle.fill"]
+        let icons: [LucideIcon] = tool == .ellipse ? [.circle, .circleFilled] : [.rectangleHorizontal, .rectangleHorizontalFilled]
         let labels = tool == .ellipse ? [L("空心椭圆"), L("实心椭圆")] : [L("空心矩形"), L("实心矩形")]
         for index in 0..<2 {
-            shapeFillSegment.setImage(NSImage(systemSymbolName: names[index], accessibilityDescription: labels[index]),
+            shapeFillSegment.setImage(icons[index].image(accessibilityDescription: labels[index]),
                                       forSegment: index)
             shapeFillSegment.setToolTip(labels[index], forSegment: index)
         }

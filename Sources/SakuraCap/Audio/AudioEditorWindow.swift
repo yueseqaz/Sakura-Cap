@@ -1,3 +1,7 @@
+// [INPUT]: 依赖WorkbenchViewModel、共用呈现器与 LucideImage。
+// [OUTPUT]: 提供音频编辑入口与音频编辑视图。
+// [POS]: Audio 的编辑界面，复用工作台文档和时间轴。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVFoundation
 import SwiftUI
@@ -67,19 +71,23 @@ struct AudioEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Button { model.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+            Button { model.undo() } label: { LucideImage(.undo2) }
                 .buttonStyle(.bordered).disabled(!model.canUndo).help(L("撤销 ⌘Z"))
-            Button { model.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                .accessibilityLabel(L("撤销 ⌘Z"))
+            Button { model.redo() } label: { LucideImage(.redo2) }
                 .buttonStyle(.bordered).disabled(!model.canRedo).help(L("重做 ⇧⌘Z"))
-            Button { model.splitAtPlayhead() } label: { Image(systemName: "rectangle.split.2x1") }
+                .accessibilityLabel(L("重做 ⇧⌘Z"))
+            Button { model.splitAtPlayhead() } label: { LucideImage(.columns2) }
                 .buttonStyle(.bordered).disabled(!model.canSplit).help(L("在播放头处分割 S"))
+                .accessibilityLabel(L("在播放头处分割 S"))
             Divider().frame(height: 20)
             Button { model.togglePlay() } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                LucideImage(model.isPlaying ? .pause : .play)
                     .frame(width: 18)
                     .symbolReplaceTransition()
             }
             .buttonStyle(.bordered).help(L("播放 / 暂停 空格"))
+            .accessibilityLabel(L("播放 / 暂停 空格"))
             Text(CompletionNotifier.format(model.currentTime)).monospacedDigit()
             Text("/").foregroundStyle(.secondary)
             Text(CompletionNotifier.format(model.timelineDuration)).monospacedDigit().foregroundStyle(.secondary)

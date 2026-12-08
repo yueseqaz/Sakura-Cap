@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AppKit、HoverIconButton 与 LucideIcon。
+// [OUTPUT]: 提供图片贴图控制器与浮动窗口。
+// [POS]: 标注模块的独立贴图入口，承载缩放与移动。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 /// 「定住」：把图片干干净净地贴在屏幕上（无边框、无标题栏），四周只有一圈红色虚线框。
@@ -54,9 +58,9 @@ final class PinnedImageWindow: NSWindow {
         contentView = pinnedView
 
         let controls = NSStackView(views: [
-            makeControl("minus.magnifyingglass", L("缩小"), #selector(zoomOutTapped)),
-            makeControl("plus.magnifyingglass", L("放大"), #selector(zoomInTapped)),
-            makeControl("xmark", L("关闭窗口"), #selector(closeTapped)),
+            makeControl(.zoomOut, L("缩小"), #selector(zoomOutTapped)),
+            makeControl(.zoomIn, L("放大"), #selector(zoomInTapped)),
+            makeControl(.x, L("关闭窗口"), #selector(closeTapped)),
         ])
         controls.orientation = .horizontal
         controls.spacing = 6
@@ -77,7 +81,7 @@ final class PinnedImageWindow: NSWindow {
         setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
     }
 
-    private func makeControl(_ symbol: String, _ label: String, _ action: Selector) -> HoverIconButton {
+    private func makeControl(_ icon: LucideIcon, _ label: String, _ action: Selector) -> HoverIconButton {
         let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
         button.cornerRadius = 12
         button.showsActiveBorder = false
@@ -86,8 +90,7 @@ final class PinnedImageWindow: NSWindow {
         button.inactiveTintColor = .white
         button.wantsLayer = true
         button.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        button.image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        button.image = icon.image(size: 11, accessibilityDescription: label)
         button.toolTip = label
         button.setAccessibilityLabel(label)
         button.imagePosition = .imageOnly

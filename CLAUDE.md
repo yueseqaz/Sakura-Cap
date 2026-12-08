@@ -1,8 +1,8 @@
 project: Sakura-Cap - macOS 菜单栏录屏、截图与媒体编辑工具
-stack: Swift tools 5.9 + AppKit + SwiftUI + ScreenCaptureKit + libwebp 1.6.0
+stack: Swift tools 5.9 + AppKit + SwiftUI + ScreenCaptureKit + libwebp 1.6.0 + Lucide 0.468.0
 directory:
   Sources/: Swift 源码（2 个子目录：SakuraCap/、SakuraCapCore/）
-  ThirdParty/: 静态编码器源码（1 个子目录：libwebp/）
+  ThirdParty/: 静态编码器与矢量图标（2 个子目录：libwebp/、lucide/）
   Resources/: 图标、安装背景与中英日本地化资源
   Config/: 应用标识模板与签名权限
   Scripts/: 构建辅助、原生界面回归与安装包校验

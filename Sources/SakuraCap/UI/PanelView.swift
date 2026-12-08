@@ -1,3 +1,7 @@
+// [INPUT]: 依赖PanelViewModel、应用设置与 LucideImage。
+// [OUTPUT]: 提供设置分区导航与即时配置界面。
+// [POS]: UI 的设置主视图，连接录制、服务与权限配置。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import SwiftUI
 import AVFoundation
 
@@ -41,17 +45,17 @@ struct PanelView: View {
             case .about: return L("关于")
             }
         }
-        var icon: String {
+        var icon: LucideIcon {
             switch self {
-            case .record: return "record.circle"
-            case .assist: return "cursorarrow.rays"
-            case .hotkeys: return "keyboard"
-            case .translate: return "character.bubble"
-            case .tts: return "waveform.and.mic"
-            case .imageHost: return "cloud"
-            case .permissions: return "lock.shield"
-            case .general: return "gearshape"
-            case .about: return "info.circle"
+            case .record: return .circleDot
+            case .assist: return .mousePointerClick
+            case .hotkeys: return .keyboard
+            case .translate: return .languages
+            case .tts: return .audioLines
+            case .imageHost: return .cloud
+            case .permissions: return .shieldCheck
+            case .general: return .settings
+            case .about: return .info
             }
         }
     }
@@ -92,7 +96,7 @@ struct PanelView: View {
                 }
                 .frame(maxHeight: .infinity)
                 if let banner = controller.banner {
-                    Label(banner, systemImage: "info.circle")
+                    Label(banner, lucideIcon: .info)
                         .font(SettingsAppearance.detailFont)
                         .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
                         .fixedSize(horizontal: false, vertical: true)
@@ -143,7 +147,7 @@ struct PanelView: View {
                         }
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: section.icon).frame(width: 18)
+                            LucideImage(section.icon).frame(width: 18)
                                 .accessibilityHidden(true)
                             Text(section.label)
                             Spacer(minLength: 0)
@@ -158,7 +162,7 @@ struct PanelView: View {
             Spacer(minLength: 16)
             if controller.state != .idle {
                 Label(controller.state == .recording ? L("正在录制") : statusText,
-                      systemImage: controller.state == .recording ? "record.circle.fill" : "circle.dotted")
+                      lucideIcon: controller.state == .recording ? .circleDot : .circleDashed)
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(controller.state == .recording ? SettingsAppearance.error : SettingsAppearance.secondary))
                     .hudPulse(active: controller.state == .recording)
@@ -398,7 +402,7 @@ struct PanelView: View {
                 }
                 // 明示当前生效的服务：文本翻译 / OCR 翻译实际走的就是它
                 HStack(spacing: 6) {
-                    Image(systemName: activeProviderConfigured ? "checkmark.circle.fill" : "circle.dashed")
+                    LucideImage(activeProviderConfigured ? .circleCheck : .circleDashed)
                         .foregroundStyle(SettingsAppearance.color(activeProviderConfigured ? SettingsAppearance.success : SettingsAppearance.warning))
                     Text(activeProviderStatus)
                         .font(SettingsAppearance.detailFont)
@@ -545,7 +549,7 @@ struct PanelView: View {
                 }
                 HStack(spacing: 6) {
                     let ready = settings.ttsProvider == .system || settings.isXunfeiTTSConfigured
-                    Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed")
+                    LucideImage(ready ? .circleCheck : .circleDashed)
                         .foregroundStyle(SettingsAppearance.color(ready ? SettingsAppearance.success : SettingsAppearance.warning))
                     Text(ttsStatusText)
                         .font(SettingsAppearance.detailFont)
@@ -804,7 +808,7 @@ struct PanelView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(name).fontWeight(.medium)
                 Spacer(minLength: 8)
-                Label(statusText, systemImage: isGranted ? "checkmark.circle" : "exclamationmark.circle")
+                Label(statusText, lucideIcon: isGranted ? .circleCheck : .circleAlert)
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(statusColor))
                     .symbolReplaceTransition(reduceMotion: reduceMotion)
@@ -952,7 +956,7 @@ struct PanelView: View {
             Text(title)
             Spacer()
             Button { NSWorkspace.shared.open(url) } label: {
-                Image(systemName: "arrow.up.right")
+                LucideImage(.arrowUpRight)
             }
             .accessibilityLabel(String(format: L("打开%@"), title))
             .help(url.absoluteString)
@@ -1015,7 +1019,7 @@ struct PanelView: View {
 
     private func helpButton<Content: View>(_ title: String, isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
         Button { isPresented.wrappedValue.toggle() } label: {
-            Image(systemName: "questionmark.circle")
+            LucideImage(.circleHelp)
         }
         .accessibilityLabel(L(title))
         .help(L(title))

@@ -1,3 +1,7 @@
+// [INPUT]: 依赖RecordingController、设备目录与 LucideIcon。
+// [OUTPUT]: 提供录制悬浮条、设备菜单与拖动控件。
+// [POS]: UI 的录制就地控制层，承载准备、录制与保存状态。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 import Combine
@@ -191,8 +195,7 @@ private struct RecordingHUDView: View {
                 inputToggles
                 resolutionPicker
                 Button(action: { controller.start() }) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
+                    LucideImage(.play, size: 12)
                         .foregroundStyle(.white)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(SettingsAppearance.color(SettingsAppearance.focus)))
@@ -200,6 +203,7 @@ private struct RecordingHUDView: View {
                 }
                 .buttonStyle(HUDIconButtonStyle(circular: true))
                 .help(L("开始录制"))
+                .accessibilityLabel(L("开始录制"))
                 cancelButton({ controller.cancelArmed() }, help: L("取消"))
             case .preparing, .countdown:
                 ProgressView().controlSize(.small)
@@ -224,8 +228,7 @@ private struct RecordingHUDView: View {
 
     private var resolutionPicker: some View {
         HStack(spacing: 4) {
-            Image(systemName: "rectangle.compress.vertical")
-                .font(.system(size: 11))
+            LucideImage(.panelTopClose, size: 11)
                 .foregroundStyle(.secondary)
             Picker("", selection: $settings.outputResolution) {
                 ForEach(OutputResolution.allCases) { resolution in
@@ -243,7 +246,7 @@ private struct RecordingHUDView: View {
     private var inputToggles: some View {
         HStack(spacing: 4) {
             InputMenuButton(
-                symbol: "mic.fill",
+                icon: .mic,
                 isOn: settings.recordMicrophone,
                 toggleTitle: settings.recordMicrophone ? L("关闭麦克风") : L("开启麦克风"),
                 onToggle: micToggle,
@@ -253,13 +256,13 @@ private struct RecordingHUDView: View {
             )
             .frame(width: 24, height: 24)
             .help(L("麦克风"))
-            inputToggle("speaker.wave.2.fill", on: settings.recordSystemAudio, help: L("系统声音")) {
+            inputToggle(.volume2, on: settings.recordSystemAudio, help: L("系统声音")) {
                 withAnimation(Motion.quick(reduceMotion)) {
                     settings.recordSystemAudio.toggle()
                 }
             }
             InputMenuButton(
-                symbol: "video.fill",
+                icon: .video,
                 isOn: settings.cameraPiPEnabled,
                 toggleTitle: settings.cameraPiPEnabled ? L("关闭摄像头") : L("开启摄像头"),
                 onToggle: cameraToggle,
@@ -269,12 +272,12 @@ private struct RecordingHUDView: View {
             )
             .frame(width: 24, height: 24)
             .help(L("摄像头画中画"))
-            inputToggle("cursorarrow.click", on: settings.clickIndicatorEnabled, help: L("鼠标点击标记")) {
+            inputToggle(.mousePointerClick, on: settings.clickIndicatorEnabled, help: L("鼠标点击标记")) {
                 withAnimation(Motion.quick(reduceMotion)) {
                     settings.clickIndicatorEnabled.toggle()
                 }
             }
-            inputToggle("keyboard", on: settings.keyDisplayEnabled, help: L("键盘按键显示")) {
+            inputToggle(.keyboard, on: settings.keyDisplayEnabled, help: L("键盘按键显示")) {
                 withAnimation(Motion.quick(reduceMotion)) {
                     settings.keyDisplayEnabled.toggle()
                 }
@@ -355,10 +358,9 @@ private struct RecordingHUDView: View {
         CameraPiP.shared.refreshConfiguration()
     }
 
-    private func inputToggle(_ symbol: String, on: Bool, help: String, action: @escaping () -> Void) -> some View {
+    private func inputToggle(_ icon: LucideIcon, on: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
+            LucideImage(icon, size: 12)
                 .foregroundStyle(on ? Color.accentColor : Color.primary)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(on ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.10)))
@@ -366,6 +368,7 @@ private struct RecordingHUDView: View {
         }
         .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private func requestMicrophone() {
@@ -397,8 +400,7 @@ private struct RecordingHUDView: View {
             .frame(width: 1, height: 18)
 
         Button(action: { controller.togglePause() }) {
-            Image(systemName: controller.isPaused ? "play.fill" : "pause.fill")
-                .font(.system(size: 13, weight: .bold))
+            LucideImage(controller.isPaused ? .play : .pause, size: 13)
                 .foregroundStyle(.primary)
                 .frame(width: 26, height: 26)
                 .contentShape(Circle())
@@ -406,10 +408,10 @@ private struct RecordingHUDView: View {
         }
         .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(controller.isPaused ? L("继续录制") : L("暂停录制"))
+        .accessibilityLabel(controller.isPaused ? L("继续录制") : L("暂停录制"))
 
         Button(action: { controller.stop() }) {
-            Image(systemName: "stop.fill")
-                .font(.system(size: 12, weight: .bold))
+            LucideImage(.square, size: 12)
                 .foregroundStyle(.white)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Color.red))
@@ -417,12 +419,12 @@ private struct RecordingHUDView: View {
         }
         .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(L("停止录制"))
+        .accessibilityLabel(L("停止录制"))
     }
 
     private func cancelButton(_ action: @escaping () -> Void, help: String) -> some View {
         Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 11, weight: .bold))
+            LucideImage(.x, size: 11)
                 .foregroundStyle(.primary)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(Color.primary.opacity(0.10)))
@@ -430,6 +432,7 @@ private struct RecordingHUDView: View {
         }
         .buttonStyle(HUDIconButtonStyle(circular: true))
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -455,22 +458,14 @@ final class DragHandleView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.secondaryLabelColor.setFill()
-        let dot: CGFloat = 3
-        for row in 0..<2 {
-            for col in 0..<2 {
-                let rect = NSRect(x: bounds.midX - dot + CGFloat(col) * 6 - 3,
-                                  y: bounds.midY - dot + CGFloat(row) * 6 - 3,
-                                  width: dot, height: dot)
-                NSBezierPath(ovalIn: rect).fill()
-            }
-        }
+        let rect = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
+        LucideIcon.gripVertical.tintedImage(.secondaryLabelColor, size: 14).draw(in: rect)
     }
 }
 
 /// HUD 里的输入设备按钮：带悬停底纹、开关圆底高亮 + 菜单选中标记
 struct InputMenuButton: NSViewRepresentable {
-    let symbol: String
+    let icon: LucideIcon
     let isOn: Bool
     let toggleTitle: String
     let onToggle: () -> Void
@@ -496,9 +491,8 @@ struct InputMenuButton: NSViewRepresentable {
 
     func updateNSView(_ button: HoverIconButton, context: Context) {
         context.coordinator.parent = self
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toggleTitle)?
-            .withSymbolConfiguration(config)
+        button.image = icon.image(size: 12, accessibilityDescription: toggleTitle)
+        button.setAccessibilityLabel(toggleTitle)
         button.isActiveState = isOn
     }
 

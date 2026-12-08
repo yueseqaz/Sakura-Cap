@@ -1,3 +1,7 @@
+// [INPUT]: 依赖WorkbenchViewModel、时间轴画布与 LucideIcon。
+// [OUTPUT]: 提供时间轴 SwiftUI 桥接、滚动容器与轨道标题。
+// [POS]: 工作台时间轴容器，同步滚动和轨道静音操作。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 
@@ -493,8 +497,7 @@ final class WorkbenchHeaderColumn: NSView {
     private func styleMuteButton(_ button: NSButton, muted: Bool) {
         button.contentTintColor = muted ? SettingsAppearance.error : .secondaryLabelColor
         let title = muted ? L("取消静音") : L("静音")
-        button.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                               accessibilityDescription: title)
+        button.image = (muted ? LucideIcon.volumeX : .volume2).image(accessibilityDescription: title)
         button.toolTip = title
     }
 

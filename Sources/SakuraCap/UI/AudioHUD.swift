@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AudioRecorderController、Motion 与 LucideIcon。
+// [OUTPUT]: 提供录音悬浮条控制器与录音状态视图。
+// [POS]: UI 的纯音频录制反馈，连接计时、波形与录制命令。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import Combine
 
@@ -115,9 +119,9 @@ final class AudioHUDView: NSView {
         timeField.frame = NSRect(x: 60, y: 14, width: 62, height: 20)
         addSubview(timeField)
 
-        configureIconButton(pauseButton, symbol: "pause.fill", tint: .white, toolTip: L("暂停录制"), action: #selector(pauseTapped))
+        configureIconButton(pauseButton, icon: .pause, tint: .white, toolTip: L("暂停录制"), action: #selector(pauseTapped))
         pauseButton.frame = NSRect(x: 132, y: 10, width: 28, height: 28)
-        configureIconButton(stopButton, symbol: "stop.fill", tint: .systemRed, toolTip: L("停止录制"), action: #selector(stopTapped))
+        configureIconButton(stopButton, icon: .square, tint: .systemRed, toolTip: L("停止录制"), action: #selector(stopTapped))
         stopButton.frame = NSRect(x: 168, y: 10, width: 28, height: 28)
 
         startPulse()
@@ -125,14 +129,13 @@ final class AudioHUDView: NSView {
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
 
-    private func configureIconButton(_ button: HoverIconButton, symbol: String, tint: NSColor, toolTip: String, action: Selector) {
+    private func configureIconButton(_ button: HoverIconButton, icon: LucideIcon, tint: NSColor, toolTip: String, action: Selector) {
         button.cornerRadius = 14
         button.hoverFillColor = NSColor.white.withAlphaComponent(0.16)
         button.pressFillColor = NSColor.white.withAlphaComponent(0.28)
         button.inactiveTintColor = tint
         button.showsActiveBorder = false
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+        button.image = icon.image(size: 12, accessibilityDescription: toolTip)
         button.toolTip = toolTip
         button.setAccessibilityLabel(toolTip)
         button.target = self
@@ -202,8 +205,7 @@ final class AudioHUDView: NSView {
         if state == .paused, !paused {
             stopAnimations()
             let resumeTitle = L("继续录制")
-            pauseButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: resumeTitle)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+            pauseButton.image = LucideIcon.play.image(size: 12, accessibilityDescription: resumeTitle)
             pauseButton.toolTip = resumeTitle
             pauseButton.setAccessibilityLabel(resumeTitle)
             dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
@@ -211,8 +213,7 @@ final class AudioHUDView: NSView {
         } else if state == .recording, paused {
             startPulse()
             let pauseTitle = L("暂停录制")
-            pauseButton.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: pauseTitle)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold))
+            pauseButton.image = LucideIcon.pause.image(size: 12, accessibilityDescription: pauseTitle)
             pauseButton.toolTip = pauseTitle
             pauseButton.setAccessibilityLabel(pauseTitle)
             dot.layer?.backgroundColor = NSColor.systemRed.cgColor

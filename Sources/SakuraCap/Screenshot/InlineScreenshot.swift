@@ -1,3 +1,7 @@
+// [INPUT]: 依赖InlineScreenshotView、共用标注命令与 LucideIcon。
+// [OUTPUT]: 提供原地截图控制器与浮动工具栏。
+// [POS]: Screenshot 的冻结画面标注入口，协调多屏和识别会话。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 /// Frozen desktop and the regular editor share a canvas and command implementation.
@@ -244,7 +248,7 @@ final class InlineScreenshotController: NSObject {
     }
 
     private func makeToolbar(availableWidth: CGFloat) {
-        let adjust = button("selection.pin.in.out", "调整选区", #selector(adjustSelection))
+        let adjust = button(.scan, "调整选区", #selector(adjustSelection))
         adjustButton = adjust
         let picker = NSSegmentedControl()
         picker.segmentCount = tools.count
@@ -255,16 +259,16 @@ final class InlineScreenshotController: NSObject {
         picker.target = self
         picker.action = #selector(toolChanged)
         for (index, tool) in tools.enumerated() {
-            picker.setImage(NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label), forSegment: index)
+            picker.setImage(tool.icon.image(accessibilityDescription: tool.label), forSegment: index)
             picker.setWidth(28, forSegment: index)
             picker.setToolTip(tool.label, forSegment: index)
         }
         picker.setAccessibilityLabel(L("标注工具"))
         toolPicker = picker
-        let undo = button("arrow.uturn.backward", "撤销", #selector(undo))
-        let redo = button("arrow.uturn.forward", "下一步", #selector(redo))
-        let del = button("trash", "删除选中标注", #selector(deleteAnnotation))
-        let clr = button("eraser", "清空", #selector(clear))
+        let undo = button(.undo2, "撤销", #selector(undo))
+        let redo = button(.redo2, "下一步", #selector(redo))
+        let del = button(.trash2, "删除选中标注", #selector(deleteAnnotation))
+        let clr = button(.eraser, "清空", #selector(clear))
         undoButton = undo
         redoButton = redo
         deleteButton = del
@@ -275,11 +279,11 @@ final class InlineScreenshotController: NSObject {
         zoom.alignment = .center
         zoom.widthAnchor.constraint(equalToConstant: 40).isActive = true
         zoomLabel = zoom
-        let magnifier = button("sparkle.magnifyingglass", "放大镜：拖出圆形区域，将其中的图片放大 2 倍", #selector(magnifier))
+        let magnifier = button(.scanSearch, "放大镜：拖出圆形区域，将其中的图片放大 2 倍", #selector(magnifier))
         magnifierButton = magnifier
-        let eyedropper = button("eyedropper", "吸管：点击图片取色并复制 HEX", #selector(eyedropper))
+        let eyedropper = button(.pipette, "吸管：点击图片取色并复制 HEX", #selector(eyedropper))
         eyedropperButton = eyedropper
-        let measure = button("ruler", "测量：点击两个点量距离（像素）", #selector(measure))
+        let measure = button(.ruler, "测量：点击两个点量距离（像素）", #selector(measure))
         measureButton = measure
         let copy = NSButton(title: L("拷贝"), target: self, action: #selector(copyTapped))
         let save = NSButton(title: L("保存"), target: self, action: #selector(save))
@@ -292,12 +296,12 @@ final class InlineScreenshotController: NSObject {
         save.toolTip = L("保存") + " (↩ / ⌘S)"
         copyButton = copy
         saveButton = save
-        let cancelBtn = button("xmark", "删除截图", #selector(cancel))
+        let cancelBtn = button(.x, "删除截图", #selector(cancel))
         cancelBtn.toolTip = L("删除截图") + " (Esc)"
-        let utility = row([button("minus.magnifyingglass", "缩小", #selector(zoomOut)), zoom,
-                           button("plus.magnifyingglass", "放大", #selector(zoomIn)),
-                           button("arrow.up.left.and.arrow.down.right", "适应", #selector(fit)), separator(),
-                           button("pin", "定住", #selector(pin)), eyedropper, measure, magnifier,
+        let utility = row([button(.zoomOut, "缩小", #selector(zoomOut)), zoom,
+                           button(.zoomIn, "放大", #selector(zoomIn)),
+                           button(.maximize, "适应", #selector(fit)), separator(),
+                           button(.pin, "定住", #selector(pin)), eyedropper, measure, magnifier,
                            separator(), copy, save, cancelBtn])
         let content = row([edit, separator(), utility])
         if content.fittingSize.width + 24 > availableWidth - 32 {
@@ -310,8 +314,8 @@ final class InlineScreenshotController: NSObject {
         let rail = NSStackView()
         rail.orientation = .vertical
         rail.spacing = 8
-        for (index, entry) in [("text.viewfinder", "取字"), ("qrcode.viewfinder", "二维码"),
-                               ("character.bubble", "翻译"), ("sparkles", "问 AI"), ("icloud.and.arrow.up", "上传图床")].enumerated() {
+        for (index, entry) in [(LucideIcon.scanText, "取字"), (.scanQrCode, "二维码"),
+                               (.languages, "翻译"), (.sparkles, "问 AI"), (.cloudUpload, "上传图床")].enumerated() {
             let control = button(entry.0, entry.1, #selector(quickAction(_:)), size: 44)
             // Match the standalone editor and keep the rail compact.  Names remain
             // available through the tooltip and accessibility label.
@@ -390,13 +394,12 @@ final class InlineScreenshotController: NSObject {
         return line
     }
 
-    private func button(_ symbol: String, _ title: String, _ action: Selector, size: CGFloat = 28) -> NSButton {
+    private func button(_ icon: LucideIcon, _ title: String, _ action: Selector, size: CGFloat = 28) -> NSButton {
         let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: size, height: size))
         button.cornerRadius = size > 28 ? 8 : 6
         button.target = self
         button.action = action
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: L(title))?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size > 28 ? 17 : 14, weight: .regular))
+        button.image = icon.image(size: size > 28 ? 17 : 14, accessibilityDescription: L(title))
         button.toolTip = L(title)
         button.setAccessibilityLabel(L(title))
         button.widthAnchor.constraint(equalToConstant: size).isActive = true
@@ -447,10 +450,10 @@ final class InlineScreenshotController: NSObject {
     }
 
     private func updateShapeFillControl(for tool: AnnotationTool) {
-        let names = tool == .ellipse ? ["circle", "circle.fill"] : ["rectangle", "rectangle.fill"]
+        let icons: [LucideIcon] = tool == .ellipse ? [.circle, .circleFilled] : [.rectangleHorizontal, .rectangleHorizontalFilled]
         let labels = tool == .ellipse ? [L("空心椭圆"), L("实心椭圆")] : [L("空心矩形"), L("实心矩形")]
         for index in 0..<2 {
-            shapeFillPicker?.setImage(NSImage(systemSymbolName: names[index], accessibilityDescription: labels[index]),
+            shapeFillPicker?.setImage(icons[index].image(accessibilityDescription: labels[index]),
                                       forSegment: index)
             shapeFillPicker?.setToolTip(labels[index], forSegment: index)
         }

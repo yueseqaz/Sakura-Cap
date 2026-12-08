@@ -1,3 +1,7 @@
+// [INPUT]: 依赖HotKeyAction、AppSettings 与 LucideIcon。
+// [OUTPUT]: 提供快捷键录制控件与 SwiftUI 桥接。
+// [POS]: UI 的快捷键输入边界，写入统一快捷键设置。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 
@@ -156,20 +160,10 @@ final class HotKeyCaptureView: NSView {
         attributed.draw(in: NSRect(x: 8, y: (bounds.height - size.height) / 2,
                                    width: max(0, bounds.width - 8 - rightReserve), height: size.height))
 
-        if !focused && isHovered && hasCombo,
-           let icon = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L("清除")) {
-            let clearColor = SettingsAppearance.secondary
-            icon.isTemplate = true
+        if !focused && isHovered && hasCombo {
             let rect = clearButtonRect.insetBy(dx: 2, dy: 2)
-            NSGraphicsContext.saveGraphicsState()
-            let tinted = NSImage(size: rect.size, flipped: false) { dst in
-                icon.draw(in: dst)
-                clearColor.set()
-                dst.fill(using: .sourceAtop)
-                return true
-            }
-            tinted.draw(in: rect)
-            NSGraphicsContext.restoreGraphicsState()
+            LucideIcon.circleX.tintedImage(SettingsAppearance.secondary, size: rect.width,
+                                          accessibilityDescription: L("清除")).draw(in: rect)
         }
     }
 }

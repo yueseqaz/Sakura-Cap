@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AppKit 颜色类型与 LucideIcon 工具图标。
+// [OUTPUT]: 提供标注工具、马赛克样式与标注数据。
+// [POS]: 标注模块的数据契约，由画布和各工具栏共用。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 enum AnnotationTool: Int, CaseIterable, Identifiable {
@@ -6,18 +10,18 @@ enum AnnotationTool: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
-    var symbolName: String {
+    var icon: LucideIcon {
         switch self {
-        case .select: return "cursorarrow"
-        case .pen: return "pencil"
-        case .arrow: return "arrow.up.right"
-        case .rectangle: return "rectangle"
-        case .ellipse: return "circle"
-        case .text: return "text.alignleft"
-        case .number: return "1.circle"
-        case .mosaic: return "square.grid.3x3.fill"
-        case .crop: return "crop"
-        case .magnifier: return "plus.magnifyingglass"
+        case .select: return .mousePointer2
+        case .pen: return .pencil
+        case .arrow: return .arrowUpRight
+        case .rectangle: return .rectangleHorizontal
+        case .ellipse: return .circle
+        case .text: return .alignLeft
+        case .number: return .listOrdered
+        case .mosaic: return .grid3x3
+        case .crop: return .crop
+        case .magnifier: return .zoomIn
         }
     }
 

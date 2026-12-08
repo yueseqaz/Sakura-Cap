@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AnnotationCanvas、颜色选择器与 LucideIcon。
+// [OUTPUT]: 提供桌面标注控制器与透明覆盖层。
+// [POS]: 标注模块的桌面绘制入口，协调画布和浮动工具栏。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 /// Transparent, capture-visible canvases for annotating the live desktop.
@@ -126,7 +130,7 @@ final class ScreenAnnotationController: NSObject {
         picker.segmentCount = tools.count
         picker.trackingMode = .selectOne
         for (index, tool) in tools.enumerated() {
-            picker.setImage(NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label), forSegment: index)
+            picker.setImage(tool.icon.image(accessibilityDescription: tool.label), forSegment: index)
             picker.setWidth(30, forSegment: index)
             picker.setToolTip(tool.label, forSegment: index)
         }
@@ -155,24 +159,24 @@ final class ScreenAnnotationController: NSObject {
             self.canvases.forEach { $0.applyColor(chosen) }
         }
         colorPicker = color
-        let undo = iconButton("arrow.uturn.backward", L("撤销"), #selector(undoTapped))
+        let undo = iconButton(.undo2, L("撤销"), #selector(undoTapped))
         undoButton = undo
-        let redo = iconButton("arrow.uturn.forward", L("下一步"), #selector(redoTapped))
+        let redo = iconButton(.redo2, L("下一步"), #selector(redoTapped))
         redoButton = redo
-        let delete = iconButton("trash", L("删除选中标注"), #selector(deleteTapped))
+        let delete = iconButton(.trash2, L("删除选中标注"), #selector(deleteTapped))
         deleteButton = delete
-        let measure = iconButton("ruler", L("测量：点击两个点量距离（像素）"), #selector(measureTapped))
+        let measure = iconButton(.ruler, L("测量：点击两个点量距离（像素）"), #selector(measureTapped))
         measureButton = measure
         let clear = NSButton(title: L("清空"), target: self, action: #selector(clearTapped))
         clear.bezelStyle = .rounded
         clear.toolTip = L("清空标注")
         clearButton = clear
-        let pass = iconButton("cursorarrow", L("穿透：关"), #selector(passTapped))
+        let pass = iconButton(.mousePointer2, L("穿透：关"), #selector(passTapped))
         passButton = pass
         // 和其它工具按钮同一种图标按钮样式：不额外做分隔线/红色圆形悬停，
         // 只靠末尾位置和 tooltip 表达「结束」。
-        let exit = iconButton("xmark", L("结束标注"), #selector(exitTapped))
-        let grip = NSImageView(image: NSImage(systemSymbolName: "circle.grid.2x3.fill", accessibilityDescription: L("拖动移动")) ?? NSImage())
+        let exit = iconButton(.x, L("结束标注"), #selector(exitTapped))
+        let grip = NSImageView(image: LucideIcon.gripVertical.image(accessibilityDescription: L("拖动移动")))
         grip.contentTintColor = .secondaryLabelColor
         grip.toolTip = L("拖动移动")
         grip.widthAnchor.constraint(equalToConstant: 17).isActive = true
@@ -300,11 +304,11 @@ final class ScreenAnnotationController: NSObject {
         Motion.setFrame(panel, to: NSRect(origin: origin, size: size), display: true, animate: true, duration: Motion.fast)
     }
 
-    private func iconButton(_ symbol: String, _ label: String, _ action: Selector) -> NSButton {
+    private func iconButton(_ icon: LucideIcon, _ label: String, _ action: Selector) -> NSButton {
         let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
         button.cornerRadius = 6
         button.inactiveTintColor = .labelColor
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.image = icon.image(accessibilityDescription: label)
         button.imagePosition = .imageOnly
         button.toolTip = label
         button.setAccessibilityLabel(label)
@@ -316,10 +320,10 @@ final class ScreenAnnotationController: NSObject {
     }
 
     private func updateShapeFillControl(for tool: AnnotationTool) {
-        let names = tool == .ellipse ? ["circle", "circle.fill"] : ["rectangle", "rectangle.fill"]
+        let icons: [LucideIcon] = tool == .ellipse ? [.circle, .circleFilled] : [.rectangleHorizontal, .rectangleHorizontalFilled]
         let labels = tool == .ellipse ? [L("空心椭圆"), L("实心椭圆")] : [L("空心矩形"), L("实心矩形")]
         for index in 0..<2 {
-            shapeFillSegment?.setImage(NSImage(systemSymbolName: names[index], accessibilityDescription: labels[index]),
+            shapeFillSegment?.setImage(icons[index].image(accessibilityDescription: labels[index]),
                                        forSegment: index)
             shapeFillSegment?.setToolTip(labels[index], forSegment: index)
         }
@@ -395,9 +399,11 @@ final class ScreenAnnotationController: NSObject {
     @objc private func passTapped() {
         passingThrough.toggle()
         overlays.forEach { $0.ignoresMouseEvents = passingThrough }
-        passButton?.image = NSImage(systemSymbolName: passingThrough ? "cursorarrow.rays" : "cursorarrow",
-                                    accessibilityDescription: nil)
-        passButton?.toolTip = passingThrough ? L("穿透：开") : L("穿透：关")
+        let title = passingThrough ? L("穿透：开") : L("穿透：关")
+        passButton?.image = (passingThrough ? LucideIcon.mousePointerClick : .mousePointer2)
+            .image(accessibilityDescription: title)
+        passButton?.toolTip = title
+        passButton?.setAccessibilityLabel(title)
         if passingThrough {
             Toast.show(title: L("穿透模式已开启"), detail: L("点击工具栏可切换回绘制"),
                        level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2))

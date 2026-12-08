@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AVFoundation、录制设置与 LucideIcon。
+// [OUTPUT]: 提供摄像头画中画控制器与预览浮窗。
+// [POS]: Camera 的设备采集和浮窗入口，跟随录制目标。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVFoundation
 import Combine
@@ -377,20 +381,20 @@ private final class CameraPiPContentView: NSView {
         addSubview(loadingSpinner)
 
         configureOverlayButton(closeButton,
-                               symbol: "xmark",
+                               icon: .x,
                                toolTip: L("关闭窗口"),
                                frame: NSRect(x: bounds.width - 8 - 24, y: bounds.height - 8 - 24, width: 24, height: 24),
                                action: #selector(handleClose))
 
         configureOverlayButton(captureButton,
-                               symbol: "scissors",
+                               icon: .scissors,
                                toolTip: L("截取摄像头画面"),
                                frame: NSRect(x: bounds.width - 8 - 24 - 6 - 24, y: bounds.height - 8 - 24, width: 24, height: 24),
                                action: #selector(handleCapture))
     }
 
     private func configureOverlayButton(_ button: HoverIconButton,
-                                        symbol: String,
+                                        icon: LucideIcon,
                                         toolTip: String,
                                         frame: NSRect,
                                         action: Selector) {
@@ -402,8 +406,7 @@ private final class CameraPiPContentView: NSView {
         button.inactiveTintColor = .white
         button.wantsLayer = true
         button.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        button.image = icon.image(size: 11, accessibilityDescription: toolTip)
         button.toolTip = toolTip
         button.setAccessibilityLabel(toolTip)
         button.imagePosition = .imageOnly

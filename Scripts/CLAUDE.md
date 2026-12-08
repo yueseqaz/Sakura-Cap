@@ -7,6 +7,8 @@ members:
   capture_website.swift: 原生界面场景与官网截图导出。
   dmg_layout.py: 写入 Finder 安装窗口的布局与背景别名。
   dmg-requirements.txt: DMG 布局工具的 Python 依赖版本。
+  generate_lucide_icons.py: 将官方 SVG 生成内嵌矢量 PDF 的 Swift 图标数据。
+  lucide-requirements.txt: Lucide 矢量生成器的 Python 依赖版本。
   make_default_icon.swift: 绘制默认应用图标。
   package_dmg.sh: 将已签名应用组装为 DMG 并生成摘要。
   verify_chat_appearance.sh: 编译并运行聊天、外观与全屏回归。
@@ -19,6 +21,7 @@ members:
   verify_inline_screenshot.sh: 编译并运行中英文原地及独立截图回归。
   verify_inline_screenshot.swift: 截图选区、编辑、窗口置顶与会话生命周期断言。
   verify_localization.py: 核对源码文案、翻译键与格式占位符。
+  verify_lucide_icons.py: 核对图标来源、资源、版本与原生调用入口。
   verify_ocr.sh: 编译并运行文字识别回归。
   verify_ocr.swift: 文字识别结果与失败路径断言。
   verify_tools.sh: 编译并运行中英文图像转换与取色回归。
@@ -26,5 +29,5 @@ members:
   verify_update_package.swift: 安装包选择、解包与更新校验断言。
   verify_website.py: 官网双语结构、链接与图片元数据校验。
   verify_window_presentation.sh: 编译并运行窗口呈现回归。
-  verify_window_presentation.swift: 窗口层级、图钉、窗口找回与模态弹窗断言。
+  verify_window_presentation.swift: 矢量绘制、状态着色、窗口层级与模态断言。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

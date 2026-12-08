@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AIChatClient、AIChatStore、Markdown 与 LucideImage。
+// [OUTPUT]: 提供聊天视图模型、聊天窗格与图片预览。
+// [POS]: AI 会话交互层，连接流式响应和附件输入。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -288,8 +292,7 @@ private struct StagedThumb: View {
             Button {
                 model.removeStagedImage(name)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                LucideImage(.x, size: 9)
                     .foregroundStyle(.white)
                     .frame(width: 18, height: 18)
                     .background(Circle().fill(Color.black.opacity(0.68)))
@@ -298,6 +301,7 @@ private struct StagedThumb: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(L("移除图片"))
             .offset(x: 7, y: -7)
         }
     }
@@ -349,7 +353,7 @@ struct ChatPane: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles")
+            LucideImage(.sparkles)
                 .foregroundStyle(SettingsAppearance.color(SettingsAppearance.accent))
             Text(modelLabel)
                 .lineLimit(1)
@@ -365,7 +369,7 @@ struct ChatPane: View {
             }
             Spacer()
             if model.session.summary != nil {
-                Image(systemName: "brain")
+                LucideImage(.brain)
                     .foregroundStyle(.tertiary)
                     .help(L("早期对话已压缩为摘要，随对话滚动更新"))
             }
@@ -376,7 +380,7 @@ struct ChatPane: View {
                     model.startNewSession()
                 }
             } label: {
-                Label(L("新对话"), systemImage: "square.and.pencil")
+                Label(L("新对话"), lucideIcon: .squarePen)
             }
             .buttonStyle(SettingsButtonStyle())
             .confirmationDialog(L("确定开始新对话吗？"), isPresented: $ui.confirmNewSession, titleVisibility: .visible) {
@@ -435,8 +439,7 @@ struct ChatPane: View {
 
     private var emptyHint: some View {
         VStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 36))
+            LucideImage(.sparkles, size: 36)
                 .foregroundStyle(.tertiary)
             Text(L("问点什么，或从标注页 / 截屏把内容带进来"))
                 .font(SettingsAppearance.detailFont)
@@ -451,7 +454,7 @@ struct ChatPane: View {
         VStack(alignment: .leading, spacing: 10) {
             if let error = model.error {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(error, systemImage: "exclamationmark.circle")
+                    Label(error, lucideIcon: .circleAlert)
                         .font(SettingsAppearance.detailFont)
                         .foregroundStyle(SettingsAppearance.color(SettingsAppearance.error))
                         .textSelection(.enabled)
@@ -462,7 +465,7 @@ struct ChatPane: View {
                         }
                         Button(L("服务设置")) { StatusItemController.showSettings(section: "translate") }
                         Spacer(minLength: 0)
-                        Button { model.error = nil } label: { Image(systemName: "xmark") }
+                        Button { model.error = nil } label: { LucideImage(.x) }
                             .accessibilityLabel(L("关闭提示"))
                     }
                     .font(SettingsAppearance.detailFont)
@@ -504,7 +507,7 @@ struct ChatPane: View {
             }
             HStack(spacing: 8) {
                 Button { model.attachFromPicker() } label: {
-                    Label(L("图片"), systemImage: "plus")
+                    Label(L("图片"), lucideIcon: .plus)
                         .frame(minHeight: 30)
                 }
                 .buttonStyle(.plain)
@@ -516,7 +519,7 @@ struct ChatPane: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
                 Button { model.sendOrStop() } label: {
-                    Image(systemName: model.isStreaming ? "stop.fill" : "arrow.up")
+                    LucideImage(model.isStreaming ? .square : .arrowUp)
                         .frame(width: 18)
                 }
                 .buttonStyle(PrimaryActionButtonStyle())
@@ -624,7 +627,7 @@ private struct MessageBubble: View {
                                 withAnimation(Motion.quick(reduceMotion)) { bubble.copied = false }
                             }
                         } label: {
-                            Label(bubble.copied ? L("已复制") : L("复制"), systemImage: bubble.copied ? "checkmark" : "doc.on.doc")
+                            Label(bubble.copied ? L("已复制") : L("复制"), lucideIcon: bubble.copied ? .check : .copy, iconSize: 11)
                                 .font(.system(size: 11))
                                 .foregroundStyle(SettingsAppearance.color(bubble.copied ? SettingsAppearance.success : SettingsAppearance.secondary))
                         }

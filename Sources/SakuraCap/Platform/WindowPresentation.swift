@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AppKit、HoverIconButton 与 LucideIcon。
+// [OUTPUT]: 提供普通窗口注册、置顶、恢复与图钉控件。
+// [POS]: Platform 的文档窗口呈现入口，供编辑与工具窗口调用。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 /// Ordinary windows stay in the normal desktop stack. Capture overlays and HUDs
@@ -48,7 +52,7 @@ enum WindowPresentation {
             entry.target = menuActions
             entry.representedObject = window
             entry.state = window.isKeyWindow ? .on : .off
-            if isPinned(window) { entry.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: L("置顶")) }
+            if isPinned(window) { entry.image = LucideIcon.pin.image(accessibilityDescription: L("置顶")) }
             menu.addItem(entry)
         }
         if menu.items.isEmpty {
@@ -128,7 +132,7 @@ private final class WindowPinControl: NSTitlebarAccessoryViewController {
         button.isActiveState = isPinned && !isFullScreen
         button.isEnabled = !isFullScreen
         let title = isFullScreen ? L("全屏模式下不可置顶") : (isPinned ? L("取消置顶") : L("置顶"))
-        button.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: title)
+        button.image = (isPinned ? LucideIcon.pin : .pinOff).image(accessibilityDescription: title)
         button.toolTip = title
         button.setAccessibilityLabel(title)
     }

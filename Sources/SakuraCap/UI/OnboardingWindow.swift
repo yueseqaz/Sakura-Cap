@@ -1,3 +1,7 @@
+// [INPUT]: 依赖权限状态、应用设置与 LucideImage。
+// [OUTPUT]: 提供欢迎窗口、权限引导和使用提示。
+// [POS]: UI 的首次启动引导，复用系统授权入口。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 import AVFoundation
@@ -179,7 +183,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 24)
             HStack(spacing: 6) {
-                Image(systemName: "camera.aperture").foregroundStyle(.pink)
+                LucideImage(.aperture).foregroundStyle(.pink)
                 Text(L("图标常驻菜单栏右侧，随时可点。")).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.top, 2)
@@ -220,9 +224,8 @@ struct OnboardingView: View {
     private func permissionRow(_ name: String, required: Bool, granted: Bool,
                                detail: String, action: @escaping () -> Void) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: granted ? "checkmark.circle.fill" : (required ? "exclamationmark.triangle.fill" : "circle.dashed"))
+            LucideImage(granted ? .circleCheck : (required ? .triangleAlert : .circleDashed))
                 .foregroundStyle(granted ? Color.green : (required ? Color.orange : Color.secondary))
-                .font(.system(size: 16))
                 .symbolReplaceTransition(reduceMotion: reduceMotion)
                 .animation(Motion.quick(reduceMotion), value: granted)
             VStack(alignment: .leading, spacing: 2) {
@@ -251,10 +254,10 @@ struct OnboardingView: View {
     private var tips: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("开始使用")).font(.title3).fontWeight(.semibold)
-            tipRow("record.circle", L("录制"), L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。"))
-            tipRow("camera.viewfinder", L("截图"), L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。"))
-            tipRow("pencil.tip", L("标注与裁剪"), L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。"))
-            tipRow("keyboard", L("快捷键"), L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。"))
+            tipRow(.circleDot, L("录制"), L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。"))
+            tipRow(.camera, L("截图"), L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。"))
+            tipRow(.penTool, L("标注与裁剪"), L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。"))
+            tipRow(.keyboard, L("快捷键"), L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。"))
             Text(L("随时可点菜单栏图标开始；也可以从「设置」窗口底部重新打开本引导或检查更新。"))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -263,9 +266,9 @@ struct OnboardingView: View {
         .padding(24)
     }
 
-    private func tipRow(_ symbol: String, _ title: String, _ detail: String) -> some View {
+    private func tipRow(_ icon: LucideIcon, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(.pink).frame(width: 22)
+            LucideImage(icon).foregroundStyle(.pink).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.callout).fontWeight(.medium)
                 Text(detail).font(.caption).foregroundStyle(.secondary)

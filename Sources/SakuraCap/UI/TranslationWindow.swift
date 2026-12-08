@@ -1,3 +1,7 @@
+// [INPUT]: 依赖TranslationService、应用设置与 LucideImage。
+// [OUTPUT]: 提供翻译视图模型、窗口和原文编辑视图。
+// [POS]: UI 的翻译交互入口，承接选区识别和手动输入。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 
@@ -227,7 +231,7 @@ struct TranslationView: View {
                 Spacer()
                 Button { copy() } label: {
                     if ui.copiedRecently {
-                        Label(L("已复制"), systemImage: "checkmark")
+                        Label(L("已复制"), lucideIcon: .check)
                     } else {
                         Text(L("复制译文"))
                     }

@@ -1,3 +1,7 @@
+// [INPUT]: 依赖WorkbenchViewModel、预览组件与 LucideImage。
+// [OUTPUT]: 提供工作台工具栏、预览和属性布局。
+// [POS]: 工作台主视图，组合时间轴与媒体编辑入口。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVKit
 import SwiftUI
@@ -58,35 +62,39 @@ struct WorkbenchView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             Button { model.undo() } label: {
-                Image(systemName: "arrow.uturn.backward")
+                LucideImage(.undo2)
             }
             .buttonStyle(.bordered)
             .disabled(!model.canUndo)
             .help(L("撤销 ⌘Z"))
+            .accessibilityLabel(L("撤销 ⌘Z"))
 
             Button { model.redo() } label: {
-                Image(systemName: "arrow.uturn.forward")
+                LucideImage(.redo2)
             }
             .buttonStyle(.bordered)
             .disabled(!model.canRedo)
             .help(L("重做 ⇧⌘Z"))
+            .accessibilityLabel(L("重做 ⇧⌘Z"))
 
             Button { model.splitAtPlayhead() } label: {
-                Image(systemName: "rectangle.split.2x1")
+                LucideImage(.columns2)
             }
             .buttonStyle(.bordered)
             .disabled(!model.canSplit)
             .help(L("在播放头处分割 S"))
+            .accessibilityLabel(L("在播放头处分割 S"))
 
             Divider().frame(height: 20)
 
             Button { model.togglePlay() } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                LucideImage(model.isPlaying ? .pause : .play)
                     .frame(width: 18)
                     .symbolReplaceTransition(reduceMotion: reduceMotion)
             }
             .buttonStyle(.bordered)
             .help(L("播放 / 暂停 空格"))
+            .accessibilityLabel(L("播放 / 暂停 空格"))
 
             Text(CompletionNotifier.format(model.currentTime)).monospacedDigit()
             Text("/").foregroundStyle(.secondary)
@@ -113,7 +121,7 @@ struct WorkbenchView: View {
                         Button(L("移除水印"), role: .destructive) { model.removeWatermark() }
                     }
                 } label: {
-                    Image(systemName: "seal")
+                    LucideImage(.badge)
                     Text(L("水印"))
                 }
                 .menuStyle(.borderedButton)
@@ -164,11 +172,12 @@ struct WorkbenchView: View {
                 .disabled(model.isExporting || model.subtitleCues.isEmpty)
                 .help(L("把字幕导出为 SRT 文件"))
             Button { model.deleteTapped() } label: {
-                Image(systemName: "trash")
+                LucideImage(.trash2)
             }
             .buttonStyle(.bordered)
             .disabled(model.isExporting)
             .help(L("删除录像文件"))
+            .accessibilityLabel(L("删除录像文件"))
             Button {
                 model.exportTapped()
             } label: {
@@ -206,7 +215,7 @@ struct WorkbenchView: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .transition(.opacity)
                 case .failed(let message):
-                    Label(message, systemImage: "exclamationmark.triangle")
+                    Label(message, lucideIcon: .triangleAlert)
                         .font(SettingsAppearance.bodyFont)
                         .foregroundStyle(.white)
                         .padding(14)
@@ -215,8 +224,7 @@ struct WorkbenchView: View {
                 case .ready:
                     if model.isAudioOnly {
                         VStack(spacing: 10) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 44))
+                            LucideImage(.audioLines, size: 44)
                                 .foregroundStyle(.white.opacity(0.55))
                             Text(L("音频编辑中"))
                                 .font(SettingsAppearance.detailFont)
@@ -301,7 +309,7 @@ struct WorkbenchView: View {
             .pickerStyle(.segmented)
             if model.ttsProvider == .xunfei {
                 HStack(spacing: 6) {
-                    Image(systemName: settings.isXunfeiTTSConfigured ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    LucideImage(settings.isXunfeiTTSConfigured ? .circleCheck : .triangleAlert)
                         .foregroundStyle(settings.isXunfeiTTSConfigured ? Color.green : Color.orange)
                     Text(settings.isXunfeiTTSConfigured
                          ? String(format: L("讯飞已配置（%@）"), settings.ttsXunfeiAppID.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -406,12 +414,12 @@ struct WorkbenchView: View {
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { model.status = nil } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                        LucideImage(.x, size: 10)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                     .help(L("关闭提示"))
+                    .accessibilityLabel(L("关闭提示"))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

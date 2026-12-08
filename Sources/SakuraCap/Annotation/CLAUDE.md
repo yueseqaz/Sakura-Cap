@@ -3,7 +3,7 @@ level: L2
 parent: ../CLAUDE.md
 members:
   CLAUDE.md: 标注模块成员与界面职责分界。
-  AnnotationModels.swift: 标注工具、马赛克样式与标注数据模型。
+  AnnotationModels.swift: 标注工具与 Lucide 图标映射、马赛克样式和标注数据。
   AnnotationCanvas.swift: 共用画布、像素坐标变换与撤销状态。
   AnnotationCanvas+Drawing.swift: 画布渲染、标注叠加与图片导出。
   AnnotationCanvas+Interaction.swift: 画布命中测试、拖拽与文本编辑。

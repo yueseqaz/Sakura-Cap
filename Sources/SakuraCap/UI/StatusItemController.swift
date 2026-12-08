@@ -1,3 +1,7 @@
+// [INPUT]: 依赖录制控制器、功能控制器与 LucideIcon。
+// [OUTPUT]: 提供菜单栏菜单、状态图标与设置窗口入口。
+// [POS]: UI 的常驻入口，将用户命令路由至采集和工具模块。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 import Combine
@@ -14,18 +18,9 @@ final class StatusItemController: NSObject {
     private var settingsWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
 
-    /// 状态栏图标：与设置面板标题前的图标保持一致（camera.aperture），并指定颜色
-    private static let baseSymbol = "camera.aperture"
-    private func baseIcon(tint: NSColor) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
-        let image = NSImage(systemSymbolName: Self.baseSymbol, accessibilityDescription: "Sakura-Cap")?
-            .withSymbolConfiguration(config)
-        // Keep the symbol inside the status item's 22pt-high menu bar slot.
-        // A symbol image without an explicit size can be clipped by NSStatusBarButton.
-        image?.size = NSSize(width: 17, height: 17)
-        image?.isTemplate = false
-        return image
+    /// The 17-point aperture fits the 22-point menu bar slot in every recording state.
+    private func baseIcon(tint: NSColor) -> NSImage {
+        LucideIcon.aperture.tintedImage(tint, size: 17, accessibilityDescription: "Sakura-Cap")
     }
 
     init(controller: RecordingController) {

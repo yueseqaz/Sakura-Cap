@@ -1,3 +1,7 @@
+// [INPUT]: 依赖时间轴文档、外观颜色与 LucideIcon。
+// [OUTPUT]: 提供时间轴轨道、片段及特效绘制。
+// [POS]: 时间轴画布的绘制扩展，与交互扩展共用几何布局。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 extension WorkbenchTimelineCanvas {
@@ -43,9 +47,9 @@ extension WorkbenchTimelineCanvas {
         // 特效轨（纯音频无画面，不适用）
         if !audioOnly {
             drawEffectLane(kind: .focusLane, items: document.focuses.map { ($0.id, $0.sourceIn, $0.sourceOut) },
-                           symbol: "plus.magnifyingglass", model: model)
+                           icon: .zoomIn, model: model)
             drawEffectLane(kind: .annotationLane, items: document.annotations.map { ($0.id, $0.sourceIn, $0.sourceOut) },
-                           symbol: "pencil.tip", model: model)
+                           icon: .penTool, model: model)
 
             // 空轨道提示
             drawLaneHint(L("拖拽创建聚焦"), rowKind: .focusLane, model: model,
@@ -207,7 +211,7 @@ extension WorkbenchTimelineCanvas {
         if clip.muted {
             NSColor.black.withAlphaComponent(0.35).setFill()
             rect.fill()
-            drawTintedSymbol("speaker.slash.fill", at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), size: 12,
+            drawTintedIcon(.volumeX, at: NSPoint(x: rect.minX + 6, y: rect.midY - 6), size: 12,
                              color: NSColor.white.withAlphaComponent(0.9))
         }
 
@@ -418,7 +422,7 @@ extension WorkbenchTimelineCanvas {
     }
 
     private func drawEffectLane(kind: RowKind, items: [(id: UUID, startIn: Double, startOut: Double)],
-                                symbol: String, model: WorkbenchViewModel) {
+                                icon: LucideIcon, model: WorkbenchViewModel) {
         guard !items.isEmpty else { return }
         let row = Self.rowYRow(for: kind, laneCount: model.document.lanes.count, hasTTS: !model.document.ttsSegments.isEmpty, audioOnly: audioOnly)
         let editingID: UUID? = {
@@ -454,21 +458,13 @@ extension WorkbenchTimelineCanvas {
                 path.lineWidth = 1.5
                 path.stroke()
             }
-            drawTintedSymbol(symbol, at: NSPoint(x: rect.minX + 4, y: rect.midY - 6), size: 12,
+            drawTintedIcon(icon, at: NSPoint(x: rect.minX + 4, y: rect.midY - 6), size: 12,
                              color: isEditing ? .white : SettingsAppearance.text)
         }
     }
 
-    /// 模板符号按指定颜色绘制（NSTextAttachment 会用前景色给模板图标着色）
-    private func drawTintedSymbol(_ name: String, at point: NSPoint, size: CGFloat, color: NSColor) {
-        guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
-        icon.isTemplate = true
-        let attachment = NSTextAttachment()
-        attachment.image = icon
-        attachment.bounds = NSRect(x: 0, y: 0, width: size, height: size)
-        let text = NSMutableAttributedString(attachment: attachment)
-        text.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: 1))
-        text.draw(at: point)
+    private func drawTintedIcon(_ icon: LucideIcon, at point: NSPoint, size: CGFloat, color: NSColor) {
+        icon.tintedImage(color, size: size).draw(in: NSRect(origin: point, size: NSSize(width: size, height: size)))
     }
 
     private func drawVerticalLine(at x: CGFloat, y: CGFloat, height: CGFloat, color: NSColor, dashed: Bool, width: CGFloat) {

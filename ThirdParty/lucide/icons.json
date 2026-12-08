@@ -1,0 +1,278 @@
+{
+  "package": "lucide-static",
+  "version": "0.468.0",
+  "url": "https://registry.npmjs.org/lucide-static/-/lucide-static-0.468.0.tgz",
+  "integrity": "sha512-JvpWui2umxRyEVMoETfMzb+qKqibV/sdoqJbKmW1JLdkuhXluJKoO6NqCbvCK/vAbUuH5bTEFD4T6uECsrNcnA==",
+  "icons": {
+    "alignLeft": {
+      "source": "align-left",
+      "sha256": "77bbc3008b7d5f5f08eed4e2a05c63dac70106b454bb5239c5226a0a39edb8b7"
+    },
+    "aperture": {
+      "source": "aperture",
+      "sha256": "3980a13f1d64d49a693cde717db458fdbd8080f8dd826044e6330854d67ff511"
+    },
+    "arrowUp": {
+      "source": "arrow-up",
+      "sha256": "df0ff279d41bba93ae6797ef519ba442b895cd5d546fb36f22b7a656c3b05fd1"
+    },
+    "arrowUpRight": {
+      "source": "arrow-up-right",
+      "sha256": "7a58fb69deddd385b9bd47b406d3e9f3ccfbe11b319efcd5071cbd5b19c1bd4f"
+    },
+    "audioLines": {
+      "source": "audio-lines",
+      "sha256": "7638aa2c2d65637b48406acd993f48be10343f9f1f941c85a4eb6415c94f7100"
+    },
+    "badge": {
+      "source": "badge",
+      "sha256": "fc09d2de3b59d6ade2137b574294a84ce9ac7802f147223275f4519d89befc39"
+    },
+    "brain": {
+      "source": "brain",
+      "sha256": "45bd22916cd7d07d75bf147e5a98c02358390b08030361317a59d9c768d79f80"
+    },
+    "camera": {
+      "source": "camera",
+      "sha256": "89b7493fb7f18b3a303184f9dea61e989521eae4a98349bbaa979a586f063cba"
+    },
+    "check": {
+      "source": "check",
+      "sha256": "538432eec072ceeccf5a7aacf347a2ad2bff9937d203dbd0b4f4245d7accd93c"
+    },
+    "circle": {
+      "source": "circle",
+      "sha256": "a5dbd7b81b08245e8d7c036b336564b3ba7a396c9b8cc89725a210fff16cadaf"
+    },
+    "circleAlert": {
+      "source": "circle-alert",
+      "sha256": "2c65a5c03a73d3115ce493779f82af98d94f0d72facf1d97c61ea08566bb401c"
+    },
+    "circleCheck": {
+      "source": "circle-check",
+      "sha256": "d48c0901de2262e9f7c0566b5ad3893eafeab509715be6ac4e3b449f15d9260b"
+    },
+    "circleDashed": {
+      "source": "circle-dashed",
+      "sha256": "78b864cf97f51ea04ec2d0a257ff15edd8fd5f4ff4762ac463f5aa2bc1cb1bf2"
+    },
+    "circleDot": {
+      "source": "circle-dot",
+      "sha256": "ac31cd2d67bd10c9c43cfd345745fc62136d1c8185a1a9c18c99476557850b02"
+    },
+    "circleFilled": {
+      "source": "circle",
+      "sha256": "a5dbd7b81b08245e8d7c036b336564b3ba7a396c9b8cc89725a210fff16cadaf",
+      "filled": true
+    },
+    "circleHelp": {
+      "source": "circle-help",
+      "sha256": "e2522d899494d7fbd9d1da86175ba3f17a1516a5e8a9aac90517f497884c8b29"
+    },
+    "circleX": {
+      "source": "circle-x",
+      "sha256": "b3da7693d11354983042fbfe8be785e9757a656805a629facbb98b737f97ea8d"
+    },
+    "cloud": {
+      "source": "cloud",
+      "sha256": "63d076b99f2fde11de97e9cf79fc701931945bc5c8cc596c5cf55d4439dbe82b"
+    },
+    "cloudUpload": {
+      "source": "cloud-upload",
+      "sha256": "0067de8472f3c69e145ab94cde467b576195fa59177c6c26733fade951cb5398"
+    },
+    "columns2": {
+      "source": "columns-2",
+      "sha256": "3f150e7ec344f6ab49ae2ecc29bdaaee0564cfb61a1b7713df111e04e2e4dc5e"
+    },
+    "copy": {
+      "source": "copy",
+      "sha256": "6828c476979a7e4d5ae3ac726f8fadbcab066ec53299b7f8422cda321a60a841"
+    },
+    "crop": {
+      "source": "crop",
+      "sha256": "588a6d6deeb94e1a97d57788fc56ae4c51d1d21c877be72675658756563f7484"
+    },
+    "download": {
+      "source": "download",
+      "sha256": "f68a21e11115edc0aef51ac6f8f4618e14d2b92055f1cb9f5d670efc696bea85"
+    },
+    "eraser": {
+      "source": "eraser",
+      "sha256": "fa886355be71abc98e45d233aa130a2b9873a7a72214d48a06840cb9503d26cd"
+    },
+    "grid3x3": {
+      "source": "grid-3x3",
+      "sha256": "a86c8f3b96235f4ade3223e74c693c12b360d0cdf1521dc5b51e2acf890737b9"
+    },
+    "gripVertical": {
+      "source": "grip-vertical",
+      "sha256": "5b4c470a3e073ebde1619e02dc94b228714256ee0be5823da84bd0bd7af476db"
+    },
+    "info": {
+      "source": "info",
+      "sha256": "8b0a0b5641a875a2e0d8c04080c55cf6c1808c1f76477acb89958e8da00ba5a1"
+    },
+    "keyboard": {
+      "source": "keyboard",
+      "sha256": "872f39075c340dd8caa0af57dbea42969ed5c98aded70781922852e9db1264fc"
+    },
+    "languages": {
+      "source": "languages",
+      "sha256": "a33a7bd34876dde0c5a470914dac09fca77f97da75e93e1b1687de2294874c65"
+    },
+    "listOrdered": {
+      "source": "list-ordered",
+      "sha256": "781e5b69adb4918c7140af1b0fe3517bdbc9488f1a4d5147d9716f9faa2f756f"
+    },
+    "maximize": {
+      "source": "maximize",
+      "sha256": "0864b30f3a6b95b49375c93ad874db47474a56bd2d6276c51e938f0b5e4ade9e"
+    },
+    "messagesSquare": {
+      "source": "messages-square",
+      "sha256": "3c894dd471000d573faf269444bd345ecb5874716c712cd27cf663623715b7ac"
+    },
+    "mic": {
+      "source": "mic",
+      "sha256": "6b7893c14bc1d1a9f839571ee2119dd8c5b96d7301c87cb6735e43278788f934"
+    },
+    "mousePointer2": {
+      "source": "mouse-pointer-2",
+      "sha256": "e683912be42173892c4d55daf1eebff781d8c36a85f376bcf8722bdf37f2e27b"
+    },
+    "mousePointerClick": {
+      "source": "mouse-pointer-click",
+      "sha256": "f442199aea6ba2a0a7c61dee6fcc35e94de610a91fd53b24b1d82aa90a97b422"
+    },
+    "panelTopClose": {
+      "source": "panel-top-close",
+      "sha256": "7471671a79d6392585ffe9bb207a98850721b6b892d19ea5aa1736394c8854b7"
+    },
+    "pause": {
+      "source": "pause",
+      "sha256": "7babb01e85dae42b66c9b1e399cd1c50380d3d9a586ff025685bcc45e726fea9"
+    },
+    "penTool": {
+      "source": "pen-tool",
+      "sha256": "c8faa9ada95cf93d46ab98ef09c65600dcf25a719e0d6959a3f8812abf633189"
+    },
+    "pencil": {
+      "source": "pencil",
+      "sha256": "5ab7033f164ff2813af748eaaa5cb104f04534bde78b53d90016b1465769e575"
+    },
+    "pin": {
+      "source": "pin",
+      "sha256": "66992f3d24d255fbad702362e736df6908e3cc13e25d2b0acd258da16854dcee"
+    },
+    "pinOff": {
+      "source": "pin-off",
+      "sha256": "48706583fa8d4cbf2fe775fed932ae6f1caaf5cb666442f4317769d295708495"
+    },
+    "pipette": {
+      "source": "pipette",
+      "sha256": "53a7251998e0045585703e253146b7091cb452b743aa46584015ce451f2e2e2b"
+    },
+    "play": {
+      "source": "play",
+      "sha256": "f0cab5b458fdf5e5d5d1a8aeb3d368ccab337cc578b1f8081807b8e39f68f1a1"
+    },
+    "plus": {
+      "source": "plus",
+      "sha256": "b29207ee8f5cc0e829c0bab2e5b223fc88687599c6bd40b94ba35f52327615d6"
+    },
+    "rectangleHorizontal": {
+      "source": "rectangle-horizontal",
+      "sha256": "1294c062628007a80c1e00e5e6aa314833bfef5f4b73c01fd308c5836ff48631"
+    },
+    "rectangleHorizontalFilled": {
+      "source": "rectangle-horizontal",
+      "sha256": "1294c062628007a80c1e00e5e6aa314833bfef5f4b73c01fd308c5836ff48631",
+      "filled": true
+    },
+    "redo2": {
+      "source": "redo-2",
+      "sha256": "ee0b7148067687ad991f831c7388ba1488adbce0463975432692c97c6353b734"
+    },
+    "ruler": {
+      "source": "ruler",
+      "sha256": "c6d20063fff5b2652e74f96188381b2a25d1cde407de7016fa221db727e59e68"
+    },
+    "scan": {
+      "source": "scan",
+      "sha256": "252bb60f31ebac5fd351c5297093fa79334406a56483e55bade8636643064a00"
+    },
+    "scanQrCode": {
+      "source": "scan-qr-code",
+      "sha256": "4e7b7bf9d0608ba5c0658645d7b6ae2e6ab1229708bdd7e8618a434bef4aa0c6"
+    },
+    "scanSearch": {
+      "source": "scan-search",
+      "sha256": "ef0fb5234667c58bbde8c1fce16eb7fd1d09d5a20b547b88ce9c1882e7490ebd"
+    },
+    "scanText": {
+      "source": "scan-text",
+      "sha256": "c0639be06944908663da285377d6d782144913c98170f89aa95968e2275fbfb6"
+    },
+    "scissors": {
+      "source": "scissors",
+      "sha256": "9ee4b96f95337d74d1a3fd68d463b3db3eeeec28aff4a4c14aa09ef39e4de2fe"
+    },
+    "settings": {
+      "source": "settings",
+      "sha256": "ceea1a72d04b112291222ba9ad0779a12d47d816079fe4174900c724f360b55c"
+    },
+    "shieldCheck": {
+      "source": "shield-check",
+      "sha256": "0e9116845c6053cd3bfa09a3e4c232f5fb28c3abab75792287d2aed31c24ebe7"
+    },
+    "sparkles": {
+      "source": "sparkles",
+      "sha256": "40a7c96d3ad44a83803c7dc2f449653b972602763cda2adfea7f72f3925c375e"
+    },
+    "square": {
+      "source": "square",
+      "sha256": "c6c07f247abd06d3164a6749e21812da9092908fe0033f8163149b4ee2e31347"
+    },
+    "squarePen": {
+      "source": "square-pen",
+      "sha256": "545c152b9b5cb27474a816d5ac8a9ffc613509a5fc49e5500c43642c0f8906c1"
+    },
+    "trash2": {
+      "source": "trash-2",
+      "sha256": "9268a35cfb4f9d852c3d13f2c91476dd067c21c20e2bcdb0093fd93fd0bf34b7"
+    },
+    "triangleAlert": {
+      "source": "triangle-alert",
+      "sha256": "cba6c904f2cc8cc0ca16940e89762a4885dff08be9105ccff1dbd13d12663f70"
+    },
+    "undo2": {
+      "source": "undo-2",
+      "sha256": "7b95f2a9511dfb90ec0a024823efb9c2d359320fea14c3783de4db527fec88c1"
+    },
+    "video": {
+      "source": "video",
+      "sha256": "1b8fa7df8d5021d963a8ce39c4ebcd368df02d1e9d777fc302138c020b09bd22"
+    },
+    "volume2": {
+      "source": "volume-2",
+      "sha256": "915b847fcee9bba25e4b5fbe8f78305ad3d22c903a51c239c57ca1c248c904e5"
+    },
+    "volumeX": {
+      "source": "volume-x",
+      "sha256": "d7b89f29c19570bce3baaabdc2b117f83380354b4f7a26828cc805fecf59d846"
+    },
+    "x": {
+      "source": "x",
+      "sha256": "0f38855d9d5775c10960ae53e46b745f77914b43f78c43bf8abc39f4d5e06de1"
+    },
+    "zoomIn": {
+      "source": "zoom-in",
+      "sha256": "65813791afc5163534b46f2c06404bff7ab0cc2aaecd40908855c690ff480a5d"
+    },
+    "zoomOut": {
+      "source": "zoom-out",
+      "sha256": "62b79a749404222a0553c43c3bf98235e96102ab437063588b0b1b86bcfffd21"
+    }
+  }
+}

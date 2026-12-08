@@ -34,7 +34,11 @@ let package = Package(
             name: "SakuraCap",
             dependencies: ["CWebP", "SakuraCapCore"],
             path: "Sources/SakuraCap",
-            exclude: ["CLAUDE.md", "Annotation/CLAUDE.md"]
+            exclude: [
+                "CLAUDE.md", "AI/CLAUDE.md", "Annotation/CLAUDE.md", "Audio/CLAUDE.md",
+                "Camera/CLAUDE.md", "Editor/CLAUDE.md", "Editor/Workbench/CLAUDE.md",
+                "Platform/CLAUDE.md", "Screenshot/CLAUDE.md", "Support/CLAUDE.md", "UI/CLAUDE.md"
+            ]
         )
         // 注：纯逻辑单测见 Scripts/verify_coordinates.sh（直接 import SakuraCapCore）。
         // 纯 CLT 工具链不含 XCTest，无法使用 testTarget，故用零依赖断言脚本替代。

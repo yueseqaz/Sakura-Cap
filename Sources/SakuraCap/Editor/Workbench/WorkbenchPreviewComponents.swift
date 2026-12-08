@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AVPlayerView、标注画布与 LucideImage。
+// [OUTPUT]: 提供媒体预览桥接与特效、标注工具栏。
+// [POS]: 工作台预览组件，连接播放器和画布编辑。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVKit
 import SwiftUI
@@ -316,22 +320,26 @@ struct AnnotationFloatingToolbar: View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
                 ForEach(annotationTools) { tool in
-                    let symbolName = tool.symbolName
                     Button { model.annotationTool = tool } label: {
-                        Image(systemName: symbolName).frame(width: 22, height: 18)
+                        LucideImage(tool.icon).frame(width: 22, height: 18)
                     }
                     .buttonStyle(.bordered)
                     .tint(model.annotationTool == tool ? SettingsAppearance.color(SettingsAppearance.accent) : nil)
                     .help(tool.label)
+                    .accessibilityLabel(tool.label)
                 }
                 if activeShapeTool == .rectangle || activeShapeTool == .ellipse {
                     Picker("", selection: Binding(
                         get: { model.annotationCanvas.selectedAnnotation?.isFilled ?? model.annotationShapeFilled },
                         set: { model.annotationShapeFilled = $0 }
                     )) {
-                        Image(systemName: activeShapeTool == .ellipse ? "circle" : "rectangle")
+                        LucideImage(activeShapeTool == .ellipse ? .circle : .rectangleHorizontal)
+                            .accessibilityHidden(false)
+                            .accessibilityLabel(L(activeShapeTool == .ellipse ? "空心椭圆" : "空心矩形"))
                             .tag(false as Bool)
-                        Image(systemName: activeShapeTool == .ellipse ? "circle.fill" : "rectangle.fill")
+                        LucideImage(activeShapeTool == .ellipse ? .circleFilled : .rectangleHorizontalFilled)
+                            .accessibilityHidden(false)
+                            .accessibilityLabel(L(activeShapeTool == .ellipse ? "实心椭圆" : "实心矩形"))
                             .tag(true as Bool)
                     }
                     .pickerStyle(.segmented)
@@ -351,23 +359,26 @@ struct AnnotationFloatingToolbar: View {
                     .disabled(model.annotationCanvas.annotations.isEmpty)
                 Divider().frame(height: 18)
                 Button { model.annotationCanvas.zoomOut() } label: {
-                    Image(systemName: "minus.magnifyingglass")
+                    LucideImage(.zoomOut)
                 }
                 .buttonStyle(.bordered)
                 .help(L("缩小"))
+                .accessibilityLabel(L("缩小"))
                 Text("\(Int((model.annotationCanvas.zoom * 100).rounded()))%")
                     .font(.system(.caption, design: .monospaced))
                     .frame(width: 44)
                 Button { model.annotationCanvas.zoomIn() } label: {
-                    Image(systemName: "plus.magnifyingglass")
+                    LucideImage(.zoomIn)
                 }
                 .buttonStyle(.bordered)
                 .help(L("放大"))
+                .accessibilityLabel(L("放大"))
                 Button { model.annotationCanvas.resetZoom() } label: {
-                    Image(systemName: "arrow.counterclockwise")
+                    LucideImage(.maximize)
                 }
                 .buttonStyle(.bordered)
                 .help(L("适应"))
+                .accessibilityLabel(L("适应"))
                 Divider().frame(height: 18)
                 Button(L("完成标注")) { model.finishAnnotationSelection(commit: true) }
                     .buttonStyle(.borderedProminent)

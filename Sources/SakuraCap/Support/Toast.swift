@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AppKit、SettingsAppearance 与 LucideIcon。
+// [OUTPUT]: 提供带状态、动作和生命周期的小提示条。
+// [POS]: Support 的短时提示入口，由采集和工具操作调用。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 
 /// 顶部居中的小提示条（toast），自动消失（loading 除外）；带状态图标、入场/退场动效与可选操作按钮。
@@ -69,26 +73,25 @@ final class Toast {
             spinner.setContentHuggingPriority(.required, for: .horizontal)
             leadingBadge = spinner
         } else {
-            let symbolName: String
+            let icon: LucideIcon
             let tintColor: NSColor
             switch style {
             case .info:
-                symbolName = "info.circle.fill"
+                icon = .info
                 tintColor = SettingsAppearance.focus
             case .success:
-                symbolName = "checkmark.circle.fill"
+                icon = .circleCheck
                 tintColor = SettingsAppearance.success
             case .error:
-                symbolName = "exclamationmark.triangle.fill"
+                icon = .triangleAlert
                 tintColor = SettingsAppearance.error
             case .loading:
-                symbolName = "info.circle.fill"
+                icon = .info
                 tintColor = SettingsAppearance.focus
             }
             let iconView = NSImageView()
-            iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            iconView.image = icon.image(size: 13)
             iconView.contentTintColor = tintColor
-            iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
             iconView.setContentHuggingPriority(.required, for: .horizontal)
             leadingBadge = iconView
         }

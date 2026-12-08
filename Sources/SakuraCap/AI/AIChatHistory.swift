@@ -1,3 +1,7 @@
+// [INPUT]: 依赖AIChatStore、AIChatViewModel 与 LucideImage。
+// [OUTPUT]: 提供会话历史视图模型与历史窗口。
+// [POS]: AI 会话列表入口，复用聊天窗格展示内容。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
 
@@ -120,8 +124,7 @@ struct AIHistoryView: View {
 
     private var placeholder: some View {
         VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 34))
+            LucideImage(.messagesSquare, size: 34)
                 .foregroundStyle(.tertiary)
             Text(L("选择左侧的聊天记录查看"))
                 .font(SettingsAppearance.detailFont)
@@ -149,14 +152,14 @@ private struct SessionRow: View {
             }
             Spacer(minLength: 4)
             Button(action: onDelete) {
-                Image(systemName: "trash")
-                    .font(.system(size: 11))
+                LucideImage(.trash2, size: 11)
                     .foregroundStyle(.secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(L("删除这段聊天记录？"))
+            .accessibilityLabel(L("删除这段聊天记录？"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)

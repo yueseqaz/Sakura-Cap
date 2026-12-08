@@ -1,0 +1,26 @@
+module: Sources/SakuraCap/UI/
+level: L2
+parent: ../CLAUDE.md
+members:
+  CLAUDE.md: 模块成员与职责导航。
+  AudioHUD.swift: 录音悬浮条，订阅录音计时与波形，承载暂停和停止。
+  ColorPickerOverlay.swift: 全局取色覆盖层，采样显示器像素并复制 HEX。
+  CountdownOverlay.swift: 录制倒计时覆盖层，在采集写入前呈现。
+  FPSOverlay.swift: 录制帧率悬浮提示，订阅实时采集统计。
+  HotKeyRecorder.swift: 快捷键输入控件，采集组合键并写入设置。
+  ImageCompareWindow.swift: 双栏图片对比窗口，独立缩放并展示完整图片。
+  ImageConvertWindow.swift: 批量图片编码窗口，展示体积预估与实际编码预览。
+  ImageStitchWindow.swift: 图片拼接窗口，承载自由布局、吸附与导出。
+  LucideIcon.swift: Lucide 原生适配层，提供模板图、着色与 SwiftUI 图标。
+  LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。
+  Motion.swift: AppKit 与 SwiftUI 共用动效，响应系统减弱动态效果设置。
+  OnboardingWindow.swift: 欢迎引导窗口，展示权限状态与功能入口。
+  PanelView.swift: 设置主视图，组合录制、服务、权限与通用分区。
+  PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
+  RecordingHUD.swift: 录制控制条，承载准备状态、设备菜单与录制命令。
+  RegionSelection/: 录制区域、窗口和显示器的可视化选择层。
+  SettingsAppearance.swift: 界面颜色令牌、控件样式与动态外观表面。
+  StatusItemController.swift: 菜单栏入口，路由采集、编辑、设置和工具命令。
+  TranslationWindow.swift: 翻译窗口，连接原文编辑与翻译服务。
+  UpdateReleaseWindow.swift: 版本更新窗口，展示发布说明和安装动作。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
