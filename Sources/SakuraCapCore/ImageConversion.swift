@@ -16,7 +16,9 @@ public enum ImageOutputFormat: String, CaseIterable, Sendable {
 
     public static var available: [Self] {
         let supported = Set(CGImageDestinationCopyTypeIdentifiers() as! [String])
-        return allCases.filter { $0 == .webp || supported.contains($0.rawValue) }
+        // Legacy formats still work as sources, including in keep-original mode.
+        let exportChoices: [Self] = [.png, .jpeg, .heic, .gif, .avif, .webp]
+        return exportChoices.filter { $0 == .webp || supported.contains($0.rawValue) }
     }
 
     public var title: String {
@@ -104,6 +106,7 @@ public actor ImageConversionWorker {
             let base = source.deletingPathExtension().lastPathComponent
             var suffix = 1
             while true {
+                try Task.checkCancellation()
                 let name = suffix == 1 ? base : "\(base) \(suffix)"
                 let ext = options.format?.pathExtension ?? source.pathExtension
                 let output = folder.appendingPathComponent(name).appendingPathExtension(ext)

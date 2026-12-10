@@ -4,8 +4,8 @@ import ImageIO
 import Darwin
 
 func L(_ key: String) -> String {
-    guard ProcessInfo.processInfo.environment["SAKURA_TEST_LANGUAGE"] == "en",
-          let bundle = Bundle(path: "Resources/en.lproj") else { return key }
+    guard let language = ProcessInfo.processInfo.environment["SAKURA_TEST_LANGUAGE"],
+          let bundle = Bundle(path: "Resources/\(language).lproj") else { return key }
     return bundle.localizedString(forKey: key, value: key, table: nil)
 }
 
@@ -67,18 +67,23 @@ enum ToolRegressionChecks {
         let views = descendants(of: container)
         let bar = container.subviews.compactMap { $0 as? NSVisualEffectView }.first!
         let format = views.compactMap { $0 as? NSPopUpButton }.first { $0.itemTitles.contains("JPEG") }!
-        let convert = views.compactMap { $0 as? NSButton }.first { $0.title == L("转换") }!
+        let convert = views.compactMap { $0 as? NSButton }.first { $0.title == L("压缩图片") }!
         let remove = views.compactMap { $0 as? NSButton }.first { $0.title == L("移除所选") }!
         let table = views.compactMap { $0 as? NSTableView }.first!
         let drop = views.compactMap { $0 as? ImageConvertDropView }.first!
+        let context = views.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "conversionContext" }!
+        let add = views.compactMap { $0 as? NSButton }.first { $0.title == L("添加图片…") }!
+        check(add.keyEquivalent == "o" && add.keyEquivalentModifierMask == .command, "Add must offer Command-O")
         check(window.isVisible && window.frame.width >= 640, "Conversion window must not collapse to zero width")
         check(window.level == .normal && !window.collectionBehavior.contains(.canJoinAllSpaces), "Conversion must behave as a normal document, not a desktop overlay")
         check(!bar.translatesAutoresizingMaskIntoConstraints, "Toolbar must use Auto Layout")
         check(!convert.isEnabled, "Empty conversion list must disable Convert")
-        check(format.itemTitles == ["None"] + ImageOutputFormat.available.map(\.title), "Offer every supported output format, but no unsupported encoders")
-        check(format.numberOfItems >= 7, "Common TIFF, BMP, GIF, and JPEG 2000 formats must be offered")
+        let commonFormats: [ImageOutputFormat] = [.png, .jpeg, .heic, .gif, .avif, .webp]
+        let systemFormats = Set(CGImageDestinationCopyTypeIdentifiers() as! [String])
+        let supportedFormats = commonFormats.filter { $0 == .webp || systemFormats.contains($0.rawValue) }
+        check(format.itemTitles == [L("保留原格式")] + supportedFormats.map(\.title), "Only offer supported common output formats")
         check(format.itemTitles.contains("WebP"), "Bundled WebP encoder must always be available, even without ImageIO encoding support")
-        check(format.titleOfSelectedItem == "None", "Default output format must preserve the source format")
+        check(format.titleOfSelectedItem == L("保留原格式"), "Default output format must describe preserving the source format")
         check(views.compactMap { $0 as? NSPopUpButton }.count == 1, "Remove the long-edge selector")
 
         for size in [NSSize(width: 760, height: 480), NSSize(width: 640, height: 400), NSSize(width: 1000, height: 600)] {
@@ -87,8 +92,8 @@ enum ToolRegressionChecks {
                 format.selectItem(at: index)
                 format.sendAction(format.action, to: format.target)
                 container.layoutSubtreeIfNeeded()
-                check(abs(container.bounds.width - size.width) < 1, "Window content must keep its requested width")
-                check(bar.frame.height == 136 && drop.frame.height > 200, "Toolbar and image list must have usable height")
+                check(abs(container.bounds.width - size.width) < 1, "Window content must keep its requested width (\(container.bounds.width) vs \(size.width), \(format.titleOfSelectedItem ?? "?"))")
+                check(bar.frame.height >= 96 && drop.frame.height > 200, "Toolbar and image list must have usable height")
                 for control in descendants(of: bar).compactMap({ $0 as? NSControl }) where !control.isHiddenOrHasHiddenAncestor {
                     let frame = control.convert(control.bounds, to: container)
                     check(container.bounds.insetBy(dx: -1, dy: -1).contains(frame), "Visible control is clipped: \(control)")
@@ -103,11 +108,17 @@ enum ToolRegressionChecks {
         try writeFixture(encodingFixture(), to: fixture)
         format.selectItem(withTitle: "JPEG")
         format.sendAction(format.action, to: format.target)
-        drop.onDrop?([fixture, fixture])
+        let unreadable = folder.appendingPathComponent("unreadable.png")
+        try Data("invalid image".utf8).write(to: unreadable)
+        check(drop.onDrop?([fixture, fixture, unreadable]) == true, "A mixed drop must accept readable images")
+        check(views.compactMap { $0 as? NSTextField }.contains { $0.toolTip?.contains("unreadable.png") == true },
+              "Mixed drops must identify the unreadable input")
         check(table.numberOfRows == 1 && convert.isEnabled, "Adding an image must populate the table without duplicates")
         let slider = views.compactMap { $0 as? NSSlider }.first!
         let summary = views.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "conversionEstimateSummary" }!
         let noCompression = views.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "conversionNoCompression" }!
+        check(noCompression.title == L("保留画质"), "The quality toggle must describe its effect")
+        check(convert.title == L("转换图片") && convert.keyEquivalent == "\r", "Changing formats must offer Convert with Return")
         check(slider.isContinuous, "Output sizes must update while dragging, not just on mouse up")
         check(slider.minValue == 0 && slider.maxValue == 100, "Quality must span the full 0–100 range")
         var updatedDuringDrag = false
@@ -147,7 +158,8 @@ enum ToolRegressionChecks {
               "Image rows must show the encoded output, not only its byte count")
         noCompression.performClick(nil)
         try await waitForEstimate(tool: tool, table: table)
-        check(!slider.isEnabled && !slider.isHidden, "Quality None disables, but does not hide, the slider")
+        check(!slider.isEnabled && !slider.isHidden, "Preserving quality must keep the disabled slider in place")
+        check(convert.title == L("复制原始文件"), "No quality or format changes must offer a byte-for-byte copy")
         let originalSize = try Data(contentsOf: fixture).count
         check(estimatedCell(tool: tool, table: table) == byteString(originalSize), "Same-format Quality None must retain original data")
         noCompression.performClick(nil)
@@ -162,8 +174,8 @@ enum ToolRegressionChecks {
         let jpeg = try ImageConversionWorker.encodedData(source: fixture,
             options: ImageConversionOptions(format: .jpeg, quality: 0.3))
         try jpeg.write(to: secondFixture)
-        drop.onDrop?([secondFixture])
-        format.selectItem(withTitle: "None")
+        check(drop.onDrop?([secondFixture]) == true, "Accept a second image")
+        format.selectItem(at: 0)
         format.sendAction(format.action, to: format.target)
         for value in [10.0, 95.0, 55.0] {
             slider.doubleValue = value
@@ -195,13 +207,62 @@ enum ToolRegressionChecks {
             let language = ProcessInfo.processInfo.environment["SAKURA_TEST_LANGUAGE"] ?? "zh"
             try bitmap.representation(using: .png, properties: [:])!.write(to: folder.appendingPathComponent("conversion-\(language).png"))
         }
+        let animation = folder.appendingPathComponent("preview-animation.gif")
+        let gif = CGImageDestinationCreateWithURL(animation as CFURL, ImageOutputFormat.gif.rawValue as CFString, 2, nil)!
+        for _ in 0..<2 { CGImageDestinationAddImage(gif, encodingFixture(), nil) }
+        check(CGImageDestinationFinalize(gif), "The animated input must encode")
+        check(drop.onDrop?([animation]) == true, "Allow animated GIF input")
+        format.selectItem(withTitle: "JPEG")
+        format.sendAction(format.action, to: format.target)
+        check(context.stringValue == L("更改格式时，动态图或多页图片仅输出第一帧。"), "Warn when changing formats would discard frames")
+        format.selectItem(at: 0)
+        format.sendAction(format.action, to: format.target)
         table.selectRowIndexes(IndexSet(integersIn: 0..<table.numberOfRows), byExtendingSelection: false)
-        remove.performClick(nil)
-        check(table.numberOfRows == 0 && !convert.isEnabled, "Removing the image must update Convert")
+        check(remove.isEnabled, "Selected files must be removable")
+        table.keyDown(with: key("\u{7f}", window: window))
+        check(table.numberOfRows == 0 && !convert.isEnabled, "Delete must remove selections and update the primary action")
         check(summary.stringValue == L("添加图片以预览输出大小"), "Removing all images must clear the size summary")
+        check(window.performKeyEquivalent(with: key("z", modifiers: .command, window: window)), "Command-Z must undo removal")
+        check(table.numberOfRows == 3 && table.selectedRowIndexes.count == 3, "Undo must restore order and selection")
+        check(window.performKeyEquivalent(with: key("Z", modifiers: [.command, .shift], window: window)), "Command-Shift-Z must redo removal")
+        check(table.numberOfRows == 0, "Redo must remove the same files again")
+
+        check(drop.onDrop?([fixture, secondFixture]) == true, "Queue two files for export")
+        try FileManager.default.removeItem(at: secondFixture)
+        noCompression.performClick(nil)
+        try await waitForEstimate(tool: tool, table: table)
+        check(summary.toolTip?.contains(secondFixture.lastPathComponent) == true, "Preview failures must name the affected file")
+        convert.performClick(nil)
+        try await waitForExport(convert: convert)
+        let copied = try Data(contentsOf: folder.appendingPathComponent("fixture 2.png"))
+        check(copied.count == originalSize, "A partial export must keep successful output")
+        check(summary.stringValue.contains(String(format: L("已保存 %d 张图片"), 1)) &&
+              summary.stringValue.contains(String(format: L("%d 张图片处理失败"), 1)), "Show successful and failed counts together")
+        check(!descendants(of: container).compactMap { $0 as? NSButton }.filter {
+            $0.title == L("在 Finder 中显示") && !$0.isHiddenOrHasHiddenAncestor
+        }.isEmpty, "Successful outputs must offer optional Finder reveal")
+        convert.sendAction(convert.action, to: convert.target)
+        window.cancelOperation(nil)
+        check(!convert.isEnabled, "Keep the primary action disabled while cancellation settles")
+        try await waitForExport(convert: convert)
+        check(summary.stringValue == L("已取消处理"), "Cancellation must leave a persistent status")
         window.close()
         tool.show()
         check(window.isVisible && window.frame.width >= 640, "Closed conversion window must reopen")
+    }
+
+    private static func key(_ character: String, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                         windowNumber: window.windowNumber, context: nil, characters: character,
+                         charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0)!
+    }
+
+    private static func waitForExport(convert: NSButton) async throws {
+        for _ in 0..<300 {
+            if convert.keyEquivalent == "\r" { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        preconditionFailure("Export did not finish")
     }
 
     private static func byteString(_ count: Int) -> String {
@@ -333,7 +394,7 @@ enum ToolRegressionChecks {
             if format.requiresOpaqueImage {
                 let color = ScreenCapturer.color(in: image, at: .zero, viewSize: NSSize(width: 256, height: 192))!
                 check(color.redComponent > 0.95 && color.greenComponent > 0.95 && color.blueComponent > 0.95,
-                      "JPEG/BMP must flatten transparency onto white, not black")
+                      "JPEG must flatten transparency onto white, not black")
             }
         }
         let low = try ImageConversionWorker.encodedData(source: source,
@@ -348,18 +409,18 @@ enum ToolRegressionChecks {
         check(webpLow.count < webpHigh.count, "WebP quality slider must affect the encoded size")
         let unchanged = try ImageConversionWorker.encodedData(source: source,
             options: ImageConversionOptions(format: nil, quality: nil))
-        check(unchanged == original, "Both None options must preserve every source byte")
+        check(unchanged == original, "Keeping the format and quality must preserve every source byte")
         let losslessWebP = try ImageConversionWorker.encodedData(source: source,
             options: ImageConversionOptions(format: .webp, quality: nil))
         // VP8L is the lossless bitstream; it must not silently fall back to lossy quality 100.
-        check(losslessWebP.subdata(in: 12..<16) == Data("VP8L".utf8), "Quality None must use true lossless WebP")
+        check(losslessWebP.subdata(in: 12..<16) == Data("VP8L".utf8), "Preserving quality must use true lossless WebP")
         let pngLow = try ImageConversionWorker.encodedData(source: source,
             options: ImageConversionOptions(format: nil, quality: 0))
         let pngHigh = try ImageConversionWorker.encodedData(source: source,
             options: ImageConversionOptions(format: nil, quality: 1))
         check(pngLow.count < pngHigh.count && pngHigh.count <= original.count, "PNG quality must affect compression without inflating files")
         let pngSource = CGImageSourceCreateWithData(pngLow as CFData, nil)!
-        check(CGImageSourceGetType(pngSource) as String? == ImageOutputFormat.png.rawValue, "Format None must not disguise another format as PNG")
+        check(CGImageSourceGetType(pngSource) as String? == ImageOutputFormat.png.rawValue, "Keeping the source format must retain PNG encoding")
         let pngImage = CGImageSourceCreateImageAtIndex(pngSource, 0, nil)!
         let translucentPNG = ScreenCapturer.color(in: pngImage, at: NSPoint(x: 24, y: 2), viewSize: NSSize(width: 256, height: 192))!
         check(abs(translucentPNG.alphaComponent - 128.0 / 255) < 0.02, "PNG compression must preserve partial transparency")
@@ -371,9 +432,16 @@ enum ToolRegressionChecks {
         let sameFormat = try ImageConversionWorker.encodedData(source: jpegSource,
             options: ImageConversionOptions(format: .jpeg, quality: 1))
         check(sameFormat == low, "Explicit same-format compression also needs the size safeguard")
-        let bmp = try ImageConversionWorker.encodedData(source: jpegSource,
-            options: ImageConversionOptions(format: .bmp, quality: nil))
-        check(bmp.count > low.count, "A requested format conversion must not be replaced by the original just because it is larger")
+        let png = try ImageConversionWorker.encodedData(source: jpegSource,
+            options: ImageConversionOptions(format: .png, quality: nil))
+        check(png.count > low.count, "A requested format conversion must not be replaced by the original just because it is larger")
+        let legacyInput = folder.appendingPathComponent("legacy.tiff")
+        let tiff = CGImageDestinationCreateWithURL(legacyInput as CFURL, "public.tiff" as CFString, 1, nil)!
+        CGImageDestinationAddImage(tiff, encodingFixture(), nil)
+        check(CGImageDestinationFinalize(tiff), "Legacy source fixture must encode")
+        let legacy = try ImageConversionWorker.encodedData(source: legacyInput, options: ImageConversionOptions(format: .png))
+        let decodedLegacy = CGImageSourceCreateWithData(legacy as CFData, nil)!
+        check(CGImageSourceGetType(decodedLegacy) as String? == ImageOutputFormat.png.rawValue, "A hidden output format must still be readable as input")
         let animation = folder.appendingPathComponent("animated.gif")
         let gif = CGImageDestinationCreateWithURL(animation as CFURL, ImageOutputFormat.gif.rawValue as CFString, 2, nil)!
         CGImageDestinationAddImage(gif, encodingFixture(), nil)

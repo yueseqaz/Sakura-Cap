@@ -142,7 +142,6 @@ final class StatusItemController: NSObject {
         toolsMenu.addItem(makeItem(L("标注图片…"), #selector(annotateImage)))
         toolsMenu.addItem(makeItem(L("裁剪视频…"), #selector(menuTrim)))
         toolsMenu.addItem(makeItem(L("编辑音频…"), #selector(menuEditAudio)))
-        toolsMenu.addItem(makeItem(L("对比…"), #selector(menuImageCompare)))
         toolsMenu.addItem(makeItem(L("图片拼接…"), #selector(menuImageStitch)))
         toolsMenu.addItem(makeItem(L("全局取色器"), #selector(menuColorSampler)))
         toolsMenu.addItem(makeItem(L("音频提取…"), #selector(menuAudioExtract)))
@@ -183,7 +182,6 @@ final class StatusItemController: NSObject {
         AudioRecorderController.shared.start(source)
     }
 
-    @objc private func menuImageCompare() { ImageCompareToolController.shared.show() }
     @objc private func menuImageStitch() { ImageStitchToolController.shared.show() }
     @objc private func menuColorSampler() { ColorPickerSession.shared.start() }
     @objc private func menuAudioExtract() { AudioExtractTool.pickAndExtract() }

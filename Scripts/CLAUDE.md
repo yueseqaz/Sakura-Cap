@@ -25,8 +25,8 @@ members:
   verify_lucide_icons.py: 核对图标来源、资源、版本与原生调用入口。
   verify_ocr.sh: 编译并运行文字识别回归。
   verify_ocr.swift: 文字识别结果与失败路径断言。
-  verify_tools.sh: 编译并运行中英文图像转换与取色回归。
-  verify_tools.swift: 图像编码、预估体积、工具窗口与取色断言。
+  verify_tools.sh: 编译并运行中英日文图像转换与取色回归。
+  verify_tools.swift: 图像编码、预估体积、队列撤销、导出状态与取色断言。
   verify_update_package.swift: 安装包选择、解包与更新校验断言。
   verify_website.py: 官网双语结构、链接与图片元数据校验。
   verify_window_presentation.sh: 编译并运行窗口呈现回归。

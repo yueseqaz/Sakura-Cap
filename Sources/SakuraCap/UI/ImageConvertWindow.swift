@@ -9,37 +9,49 @@ final class ImageConvertToolController: NSObject {
 
     private var window: NSWindow?
     private var items: [ConvertItem] = []
-    private var converting = false
+    private var isCancelling = false
+    private var lastExport: ExportResult?
+    private let queueHistory = UndoManager()
 
     private let formats = ImageOutputFormat.available
     private let worker = ImageConversionWorker()
     private var estimateTask: Task<Void, Never>?
     private var convertTask: Task<Void, Never>?
     private var estimateWaiting = false
-    private var isEstimating = false
     private var estimateID = UUID()
     private var estimatedSizes: [URL: Int] = [:]
     private var previewImages: [URL: NSImage] = [:]
-    private var estimateFailures = Set<URL>()
+    private var estimateFailures: [URL: String] = [:]
     private var format: ImageOutputFormat?
     private var quality = 0.9
-    private var skipsCompression = false
+    private var preservesQuality = false
 
-    private var tableView: NSTableView!
-    private var emptyLabel: NSTextField!
+    private var tableView: ImageConvertTableView!
+    private var emptyState: NSStackView!
+    private var scrollView: NSScrollView!
     private var hintLabel: NSTextField!
+    private var contextLabel: NSTextField!
     private var qualitySlider: NSSlider!
     private var qualityLabel: NSTextField!
-    private var qualityTitleLabel: NSTextField!
     private var convertButton: NSButton!
+    private var addButton: NSButton!
     private var removeButton: NSButton!
+    private var undoButton: NSButton!
+    private var revealButton: NSButton!
     private var progressIndicator: NSProgressIndicator!
     private var formatPopup: NSPopUpButton!
-    private var noCompressionButton: NSButton!
+    private var preserveQualityButton: NSButton!
     private var estimateLabel: NSTextField!
 
+    private var converting: Bool { convertTask != nil }
+
+    private var canAdjustQuality: Bool {
+        if items.isEmpty { return format?.supportsCompressionQuality ?? true }
+        return items.contains { $0.canAdjustQuality(for: format) }
+    }
+
     private var options: ImageConversionOptions {
-        ImageConversionOptions(format: format, quality: skipsCompression ? nil : quality)
+        ImageConversionOptions(format: format, quality: preservesQuality || !canAdjustQuality ? nil : quality)
     }
 
     func show() {
@@ -49,7 +61,7 @@ final class ImageConvertToolController: NSObject {
             refreshUI()
             return
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
+        let window = ImageConvertWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
                               styleMask: [.titled, .closable, .resizable],
                               backing: .buffered, defer: false)
         window.title = L("图片格式转换")
@@ -58,9 +70,11 @@ final class ImageConvertToolController: NSObject {
         WindowPresentation.configure(window)
         window.sharingType = .readOnly
         window.delegate = self
+        queueHistory.groupsByEvent = false
 
         // 列表
-        tableView = NSTableView()
+        tableView = ImageConvertTableView()
+        tableView.onDelete = { [weak self] in self?.removeSelectedTapped() }
         let previewColumn = NSTableColumn(identifier: .init("preview"))
         previewColumn.title = L("预览")
         previewColumn.width = 64
@@ -90,72 +104,77 @@ final class ImageConvertToolController: NSObject {
         tableView.dataSource = self
         tableView.delegate = self
 
-        let scroll = NSScrollView()
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = .windowBackgroundColor
+        scrollView = NSScrollView()
+        scrollView.documentView = tableView
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = .windowBackgroundColor
 
         let dropArea = ImageConvertDropView(frame: .zero)
-        dropArea.onDrop = { [weak self] urls in self?.add(urls: urls) }
+        dropArea.onDrop = { [weak self] urls in self?.add(urls: urls) ?? false }
         dropArea.translatesAutoresizingMaskIntoConstraints = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        dropArea.addSubview(scroll)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        dropArea.addSubview(scrollView)
 
-        emptyLabel = NSTextField(labelWithString: L("拖入图片到这里，或点击「添加图片」"))
-        emptyLabel.font = .systemFont(ofSize: 13)
-        emptyLabel.textColor = .tertiaryLabelColor
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        dropArea.addSubview(emptyLabel)
+        let emptyTitle = NSTextField(labelWithString: L("将图片拖到这里"))
+        emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        let emptyHint = NSTextField(labelWithString: L("或按 ⌘O 选择图片"))
+        emptyHint.textColor = .secondaryLabelColor
+        emptyState = NSStackView(views: [emptyTitle, emptyHint])
+        emptyState.orientation = .vertical
+        emptyState.alignment = .centerX
+        emptyState.spacing = 6
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        dropArea.addSubview(emptyState)
 
-        // 顶栏
-        let addButton = NSButton(title: L("添加图片…"), target: self, action: #selector(addTapped))
+        addButton = NSButton(title: L("添加图片…"), target: self, action: #selector(addTapped))
         addButton.bezelStyle = .rounded
-        let removeBtn = NSButton(title: L("移除所选"), target: self, action: #selector(removeSelectedTapped))
-        removeBtn.bezelStyle = .rounded
-        removeButton = removeBtn
+        addButton.keyEquivalent = "o"
+        addButton.keyEquivalentModifierMask = .command
+        addButton.toolTip = L("添加图片…") + " ⌘O"
+        removeButton = NSButton(title: L("移除所选"), target: self, action: #selector(removeSelectedTapped))
+        removeButton.bezelStyle = .rounded
+        removeButton.toolTip = L("移除所选") + " ⌫"
+        undoButton = NSButton(title: L("撤销"), target: self, action: #selector(undoTapped))
+        undoButton.bezelStyle = .rounded
+        undoButton.toolTip = L("撤销 ⌘Z")
 
         formatPopup = NSPopUpButton()
-        formatPopup.addItem(withTitle: "None")
+        formatPopup.addItem(withTitle: L("保留原格式"))
         for item in formats { formatPopup.addItem(withTitle: item.title) }
         formatPopup.selectItem(at: 0)
-        formatPopup.toolTip = L("None：保持每张图片的原始格式，只压缩；若未变小则保留原始数据")
         formatPopup.target = self
         formatPopup.action = #selector(formatChanged)
+        formatPopup.setAccessibilityLabel(L("输出格式"))
         let formatLabel = NSTextField(labelWithString: L("输出格式"))
 
         qualitySlider = NSSlider(value: 90, minValue: 0, maxValue: 100, target: self, action: #selector(qualityChanged))
         qualitySlider.identifier = .init("conversionQuality")
         qualitySlider.controlSize = .small
         qualitySlider.isContinuous = true
+        qualitySlider.setAccessibilityLabel(L("质量"))
+        qualitySlider.toolTip = L("质量越低，压缩越强。图片尺寸保持不变。")
         qualityLabel = NSTextField(labelWithString: "90%")
         qualityLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        qualityTitleLabel = NSTextField(labelWithString: L("质量"))
-        noCompressionButton = NSButton(checkboxWithTitle: "None", target: self, action: #selector(compressionChanged))
-        noCompressionButton.identifier = .init("conversionNoCompression")
-        noCompressionButton.toolTip = L("None：不主动降低画质，只转换格式；有损格式使用最高质量，WebP 使用无损编码")
-        qualitySlider.toolTip = L("0–100：数值越低压缩越强；PNG/TIFF 通过降低颜色精度压缩，尺寸与透明度保持不变")
+        let qualityTitleLabel = NSTextField(labelWithString: L("质量"))
+        preserveQualityButton = NSButton(checkboxWithTitle: L("保留画质"), target: self, action: #selector(compressionChanged))
+        preserveQualityButton.identifier = .init("conversionNoCompression")
+        preserveQualityButton.toolTip = L("不主动降低画质。有损格式使用最高质量，WebP 使用无损编码。")
 
-        hintLabel = NSTextField(labelWithString: L("拖入图片到这里，或点击「添加图片」"))
-        hintLabel.font = .systemFont(ofSize: 12)
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.lineBreakMode = .byTruncatingTail
-        hintLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        estimateLabel = NSTextField(labelWithString: L("添加图片以预览输出大小"))
+        hintLabel = Self.secondaryLabel()
+        contextLabel = Self.secondaryLabel()
+        contextLabel.identifier = .init("conversionContext")
+        estimateLabel = Self.secondaryLabel()
         estimateLabel.identifier = .init("conversionEstimateSummary")
         estimateLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        estimateLabel.textColor = .secondaryLabelColor
-        estimateLabel.lineBreakMode = .byTruncatingTail
-        estimateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        estimateLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        convertButton = NSButton(title: L("转换"), target: self, action: #selector(convertTapped))
+        convertButton = NSButton(title: L("压缩图片"), target: self, action: #selector(convertTapped))
         convertButton.bezelStyle = .rounded
         convertButton.bezelColor = .controlAccentColor
-        convertButton.keyEquivalent = "\r"
+        convertButton.keyEquivalentModifierMask = []
+        revealButton = NSButton(title: L("在 Finder 中显示"), target: self, action: #selector(revealOutputs))
+        revealButton.bezelStyle = .rounded
 
         progressIndicator = NSProgressIndicator()
         progressIndicator.style = .spinning
@@ -166,10 +185,8 @@ final class ImageConvertToolController: NSObject {
         bar.material = .windowBackground
         bar.blendingMode = .withinWindow
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(estimateLabel)
-        let fileRow = NSStackView(views: [addButton, removeBtn, hintLabel])
-        let qualityRow = NSStackView(views: [qualitySlider, qualityLabel, noCompressionButton])
-        qualityRow.spacing = 6
+        let fileRow = NSStackView(views: [addButton, removeButton, undoButton, hintLabel])
+        let qualityRow = NSStackView(views: [qualitySlider, qualityLabel, preserveQualityButton])
         let formatGroup = NSStackView(views: [formatLabel, formatPopup])
         let qualityGroup = NSStackView(views: [qualityTitleLabel, qualityRow])
         for group in [formatGroup, qualityGroup] {
@@ -177,57 +194,75 @@ final class ImageConvertToolController: NSObject {
             group.alignment = .leading
             group.spacing = 4
         }
-        let settingsRow = NSStackView(views: [formatGroup, qualityGroup, NSView(), progressIndicator, convertButton])
-        for row in [fileRow, settingsRow] {
-            row.orientation = .horizontal
-            row.spacing = 8
-            row.translatesAutoresizingMaskIntoConstraints = false
-            bar.addSubview(row)
+        let settingsRow = NSStackView(views: [formatGroup, qualityGroup])
+        let resultRow = NSStackView(views: [progressIndicator, estimateLabel, revealButton, convertButton])
+        resultRow.distribution = .fill
+        for button in [revealButton, convertButton] {
+            button?.setContentHuggingPriority(.required, for: .horizontal)
         }
-
-        let footnote = NSTextField(labelWithString: L("转换后的图片保存在原文件旁边，不会覆盖已有文件"))
-        footnote.font = .systemFont(ofSize: 11)
-        footnote.textColor = .secondaryLabelColor
-        footnote.lineBreakMode = .byTruncatingTail
-        footnote.toolTip = L("保持原格式时保留动画和多页图片；更改格式时仅转换首帧")
-        footnote.translatesAutoresizingMaskIntoConstraints = false
+        let settings = NSStackView(views: [settingsRow, contextLabel, resultRow])
+        settings.orientation = .vertical
+        settings.alignment = .leading
+        settings.spacing = 8
+        for row in [fileRow, qualityRow, settingsRow, resultRow] {
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 8
+        }
+        settingsRow.alignment = .top
+        settingsRow.setCustomSpacing(20, after: formatGroup)
+        fileRow.translatesAutoresizingMaskIntoConstraints = false
+        settings.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(settings)
+        resultRow.widthAnchor.constraint(equalTo: settings.widthAnchor).isActive = true
+        settingsRow.widthAnchor.constraint(lessThanOrEqualTo: settings.widthAnchor).isActive = true
+        contextLabel.widthAnchor.constraint(equalTo: settings.widthAnchor).isActive = true
 
         let container = NSView(frame: NSRect(origin: .zero, size: window.contentLayoutRect.size))
+        let header = NSVisualEffectView()
+        header.material = .windowBackground
+        header.blendingMode = .withinWindow
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(fileRow)
         container.addSubview(dropArea)
         container.addSubview(bar)
-        container.addSubview(footnote)
+        container.addSubview(header)
+        let preferredSliderWidth = qualitySlider.widthAnchor.constraint(equalToConstant: 150)
+        preferredSliderWidth.priority = .init(rawValue: 740)
         NSLayoutConstraint.activate([
-            dropArea.topAnchor.constraint(equalTo: container.topAnchor),
+            header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            header.topAnchor.constraint(equalTo: container.topAnchor),
+            fileRow.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
+            fileRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -14),
+            fileRow.topAnchor.constraint(equalTo: header.topAnchor, constant: 10),
+            fileRow.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -4),
+            dropArea.topAnchor.constraint(equalTo: header.bottomAnchor),
             dropArea.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             dropArea.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             dropArea.bottomAnchor.constraint(equalTo: bar.topAnchor),
-            scroll.topAnchor.constraint(equalTo: dropArea.topAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: dropArea.leadingAnchor, constant: 8),
-            scroll.trailingAnchor.constraint(equalTo: dropArea.trailingAnchor, constant: -8),
-            scroll.bottomAnchor.constraint(equalTo: dropArea.bottomAnchor, constant: -8),
-            emptyLabel.centerXAnchor.constraint(equalTo: dropArea.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: dropArea.centerYAnchor),
+            scrollView.topAnchor.constraint(equalTo: dropArea.topAnchor, constant: 4),
+            scrollView.leadingAnchor.constraint(equalTo: dropArea.leadingAnchor, constant: 8),
+            scrollView.trailingAnchor.constraint(equalTo: dropArea.trailingAnchor, constant: -8),
+            scrollView.bottomAnchor.constraint(equalTo: dropArea.bottomAnchor, constant: -4),
+            emptyState.centerXAnchor.constraint(equalTo: dropArea.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: dropArea.centerYAnchor),
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            bar.bottomAnchor.constraint(equalTo: footnote.topAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 136),
-            fileRow.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            fileRow.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            fileRow.topAnchor.constraint(equalTo: bar.topAnchor, constant: 8),
-            settingsRow.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            settingsRow.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            settingsRow.bottomAnchor.constraint(equalTo: estimateLabel.topAnchor, constant: -8),
-            estimateLabel.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            estimateLabel.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            estimateLabel.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
-            qualitySlider.widthAnchor.constraint(equalToConstant: 180),
-            qualityLabel.widthAnchor.constraint(equalToConstant: 38),
-            formatPopup.widthAnchor.constraint(equalToConstant: 120),
-            footnote.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            footnote.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
-            footnote.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 110),
+            settings.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 14),
+            settings.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -14),
+            settings.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            qualitySlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
+            preferredSliderWidth,
+            qualityLabel.widthAnchor.constraint(equalToConstant: 42),
+            formatPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 132),
         ])
         window.contentView = container
+        window.initialFirstResponder = addButton
+        window.onUndo = { [weak self] redo in self?.applyHistory(redo: redo) ?? false }
+        window.onCancel = { [weak self] in self?.cancelConversion() ?? false }
         self.window = window
         window.center()
         Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
@@ -236,49 +271,147 @@ final class ImageConvertToolController: NSObject {
 
     // MARK: - 数据
 
-    private func add(urls: [URL]) {
-        guard !converting else { return }
-        let imageUrls = urls.filter { $0.isFileURL && (UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) ?? false) }
-        guard !imageUrls.isEmpty else { return }
-        for url in imageUrls where !items.contains(where: { $0.url == url }) {
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    @discardableResult
+    private func add(urls: [URL]) -> Bool {
+        guard !converting else { return false }
+        var knownURLs = Set(items.map(\.url))
+        var added: [ConvertItem] = []
+        var duplicates = 0
+        var unreadable: [String] = []
+        for url in urls {
+            if knownURLs.contains(url) {
+                duplicates += 1
+                continue
+            }
+            guard url.isFileURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let type = CGImageSourceGetType(source),
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = props[kCGImagePropertyPixelWidth] as? Int,
-                  let height = props[kCGImagePropertyPixelHeight] as? Int else { continue }
-            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-            let bytes = (attrs?[.size] as? Int) ?? 0
-            items.append(ConvertItem(url: url, pixelWidth: width, pixelHeight: height, fileSize: bytes))
+                  let height = props[kCGImagePropertyPixelHeight] as? Int else {
+                unreadable.append(url.lastPathComponent)
+                continue
+            }
+            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            added.append(ConvertItem(url: url, pixelWidth: width, pixelHeight: height, fileSize: bytes,
+                                     sourceType: type as String, hasMultipleFrames: CGImageSourceGetCount(source) > 1))
+            knownURLs.insert(url)
         }
+        if !added.isEmpty {
+            replaceQueue(with: items + added, selection: selectedURLs, actionName: L("添加图片"))
+            if tableView.selectedRowIndexes.isEmpty {
+                tableView.selectRowIndexes(IndexSet(integer: items.count - added.count), byExtendingSelection: false)
+            }
+            window?.makeFirstResponder(tableView)
+        }
+        var messages = [String(format: L("%d 张图片"), items.count)]
+        if duplicates > 0 { messages.append(String(format: L("%d 张已在列表中"), duplicates)) }
+        if !unreadable.isEmpty { messages.append(String(format: L("%d 个文件无法读取"), unreadable.count)) }
+        if duplicates > 0 || !unreadable.isEmpty {
+            hintLabel.stringValue = messages.joined(separator: " · ")
+            hintLabel.toolTip = (messages + unreadable).joined(separator: "\n")
+        }
+        return !added.isEmpty
+    }
+
+    private var selectedURLs: Set<URL> {
+        Set(tableView.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0].url : nil })
+    }
+
+    private func replaceQueue(with updated: [ConvertItem], selection: Set<URL>, actionName: String) {
+        let previous = items
+        let previousSelection = selectedURLs
+        let isNewAction = !queueHistory.isUndoing && !queueHistory.isRedoing
+        if isNewAction { queueHistory.beginUndoGrouping() }
+        queueHistory.registerUndo(withTarget: self) { target in
+            target.replaceQueue(with: previous, selection: previousSelection, actionName: actionName)
+        }
+        queueHistory.setActionName(actionName)
+        if isNewAction { queueHistory.endUndoGrouping() }
+        items = updated
+        lastExport = nil
+        tableView.reloadData()
+        tableView.selectRowIndexes(IndexSet(items.indices.filter { selection.contains(items[$0].url) }), byExtendingSelection: false)
+        updateQueueSummary()
         refreshUI()
     }
 
+    private func updateQueueSummary() {
+        hintLabel.stringValue = items.isEmpty ? "" : String(format: L("%d 张图片"), items.count)
+        hintLabel.toolTip = nil
+    }
+
     private func refreshUI() {
-        tableView?.reloadData()
-        emptyLabel?.isHidden = !items.isEmpty
-        let adjustable = format?.supportsCompressionQuality ?? true
-        qualitySlider.isEnabled = adjustable && !skipsCompression && !converting
-        qualityLabel.stringValue = skipsCompression || !adjustable ? "None" : "\(Int((quality * 100).rounded()))%"
-        noCompressionButton.isEnabled = !converting
+        emptyState.isHidden = !items.isEmpty
+        scrollView.isHidden = items.isEmpty
+        let adjustable = canAdjustQuality
+        qualitySlider.isEnabled = adjustable && !preservesQuality && !converting
+        qualityLabel.stringValue = adjustable && !preservesQuality ? "\(Int((quality * 100).rounded()))%" : "—"
+        preserveQualityButton.state = preservesQuality ? .on : .off
+        preserveQualityButton.isEnabled = adjustable && !converting
         formatPopup.isEnabled = !converting
-        removeButton.isEnabled = !converting && !(tableView?.selectedRowIndexes.isEmpty ?? true)
-        convertButton.isEnabled = !items.isEmpty
-        convertButton.title = converting ? L("取消") : L("转换")
+        addButton.isEnabled = !converting
+        removeButton.isEnabled = !converting && !tableView.selectedRowIndexes.isEmpty
+        undoButton.isEnabled = !converting && queueHistory.canUndo
+        convertButton.isEnabled = !items.isEmpty && !isCancelling
         convertButton.keyEquivalent = converting ? "" : "\r"
+        revealButton.isHidden = converting || (lastExport?.outputs.isEmpty ?? true)
+        progressIndicator.isHidden = !converting
         if converting {
-            progressIndicator?.isHidden = false
-            progressIndicator?.startAnimation(nil)
+            progressIndicator.startAnimation(nil)
+            convertButton.title = isCancelling ? L("正在取消…") : L("取消")
+            convertButton.toolTip = L("取消") + " Esc"
+            if isCancelling { showStatus(L("正在取消…")) }
+            return
+        }
+        progressIndicator.stopAnimation(nil)
+        convertButton.title = actionTitle
+        convertButton.toolTip = actionTitle + " ↩"
+        updateContext(adjustable: adjustable)
+        scheduleEstimates()
+    }
+
+    private var changesFormat: Bool {
+        guard let format else { return false }
+        return items.isEmpty || items.contains { $0.sourceType != format.rawValue }
+    }
+
+    private var actionTitle: String {
+        if changesFormat { return L("转换图片") }
+        return options.quality == nil ? L("复制原始文件") : L("压缩图片")
+    }
+
+    private func updateContext(adjustable: Bool) {
+        let message: String
+        if let format, items.contains(where: { $0.hasMultipleFrames && $0.sourceType != format.rawValue }) {
+            message = L("更改格式时，动态图或多页图片仅输出第一帧。")
+        } else if !adjustable {
+            message = L("当前没有可调节质量的图片。")
+        } else if preservesQuality && !changesFormat {
+            message = L("保留原格式和画质，直接复制原始文件。")
+        } else if preservesQuality, let format, format.supportsQuality {
+            message = format == .webp ? L("WebP 将使用无损编码。") : L("将以最高质量编码。")
+        } else if format == .png || (format == nil && items.contains { $0.sourceType == ImageOutputFormat.png.rawValue }) {
+            message = L("PNG 通过降低颜色精度来缩小文件。")
         } else {
-            progressIndicator?.stopAnimation(nil)
-            progressIndicator?.isHidden = true
+            message = L("新文件保存在原文件旁边，保留原文件。")
         }
-        if !converting {
-            hintLabel.stringValue = items.isEmpty
-                ? L("拖入图片到这里，或点击「添加图片」")
-                : String(format: L("已添加 %d 张，输出格式 %@"), items.count, format?.title ?? L("原格式"))
-            if format == .gif { hintLabel.stringValue += " · " + L("GIF 为静态图片") }
-            if !adjustable { hintLabel.stringValue += " · " + L("此格式不支持质量调节") }
-            scheduleEstimates()
-        }
+        contextLabel.stringValue = message
+        contextLabel.toolTip = message + "\n" + L("新文件保存在原文件旁边，保留原文件。")
+    }
+
+    private static func secondaryLabel() -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    private func showStatus(_ message: String, detail: String? = nil) {
+        estimateLabel.stringValue = message
+        estimateLabel.toolTip = detail.map { message + "\n" + $0 } ?? message
     }
 
     // MARK: - 编码大小预览
@@ -292,13 +425,10 @@ final class ImageConvertToolController: NSObject {
         guard !items.isEmpty else {
             estimateTask?.cancel()
             estimateWaiting = false
-            isEstimating = false
-            tableView.reloadData()
-            estimateLabel.stringValue = L("添加图片以预览输出大小")
+            showStatus(L("添加图片以预览输出大小"))
             return
         }
         guard window?.isVisible == true else { return }
-        isEstimating = true
         // 拖动滑块时保留上一帧缩略图避免闪烁，同时将输出大小置为计算中（"…"）避免显示过期数值
         if let col = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == "estimated" }) {
             tableView.reloadData(forRowIndexes: IndexSet(integersIn: 0..<items.count),
@@ -306,7 +436,11 @@ final class ImageConvertToolController: NSObject {
         } else {
             tableView.reloadData()
         }
-        estimateLabel.stringValue = L("正在计算输出大小…")
+        if let lastExport {
+            showExportResult(lastExport)
+        } else {
+            showStatus(L("正在计算输出大小…"))
+        }
         // Throttle rather than debounce: a continuous drag must not postpone the
         // first encode forever. Read the newest controls when this short wait ends.
         guard !estimateWaiting else { return }
@@ -331,7 +465,8 @@ final class ImageConvertToolController: NSObject {
                     } catch is CancellationError { return }
                     catch {
                         guard !Task.isCancelled, self.estimateID == id else { return }
-                        self.estimateFailures.insert(item.url)
+                        self.estimateFailures[item.url] = error.localizedDescription
+                        self.previewImages[item.url] = nil
                     }
                     completedCount += 1
                     if let row = self.items.firstIndex(where: { $0.url == item.url }) {
@@ -340,29 +475,33 @@ final class ImageConvertToolController: NSObject {
                     }
                     self.updateEstimateSummary(completed: completedCount, total: snapshot.count)
                 }
-                self.isEstimating = false
-                self.updateEstimateSummary(completed: completedCount, total: snapshot.count)
             } catch { /* A newer slider value or a closed window cancels this preview. */ }
         }
     }
 
     private func updateEstimateSummary(completed: Int, total: Int) {
-        let original = items.reduce(Int64(0)) { $0 + Int64($1.fileSize) }
-        let output = estimatedSizes.values.reduce(Int64(0)) { $0 + Int64($1) }
+        guard lastExport == nil else { return }
         if completed < total {
-            estimateLabel.stringValue = String(format: L("正在计算输出大小… %d / %d"), completed, total)
+            showStatus(String(format: L("正在计算输出大小… %d / %d"), completed, total))
             return
         }
         guard estimateFailures.isEmpty else {
-            estimateLabel.stringValue = L("部分图片无法估算，请检查源文件或更换格式")
+            let details = items.compactMap { item in
+                estimateFailures[item.url].map { "\(item.url.lastPathComponent): \($0)" }
+            }
+            showStatus(L("部分图片无法估算，请检查源文件或更换格式"), detail: details.joined(separator: "\n"))
             return
         }
+        let original = items.reduce(Int64(0)) { $0 + Int64($1.fileSize) }
+        let output = estimatedSizes.values.reduce(Int64(0)) { $0 + Int64($1) }
         var text = String(format: L("预计合计：%@ → %@"), Self.byteString(original), Self.byteString(output))
         if original > 0 {
-            let change = (Double(output) / Double(original) - 1) * 100
-            text += " · " + String(format: change > 0 ? L("增加 %.0f%%") : L("减少 %.0f%%"), abs(change))
+            let change = ((Double(output) / Double(original) - 1) * 100).rounded()
+            if change != 0 {
+                text += " · " + String(format: change > 0 ? L("增加 %.0f%%") : L("减少 %.0f%%"), abs(change))
+            }
         }
-        estimateLabel.stringValue = text
+        showStatus(text)
     }
 
     private static func byteString(_ bytes: Int64) -> String {
@@ -372,63 +511,68 @@ final class ImageConvertToolController: NSObject {
     // MARK: - 转换
 
     @objc private func convertTapped() {
-        if converting {
-            convertTask?.cancel()
-            convertTask = nil
-            converting = false
-            refreshUI()
-            Toast.show(title: L("已取消转换"), detail: nil)
-            return
-        }
-        guard !items.isEmpty else {
-            Toast.show(title: L("没有可转换的图片"), detail: nil)
-            return
-        }
-        converting = true
+        guard !cancelConversion(), !items.isEmpty else { return }
         estimateTask?.cancel()
         estimateWaiting = false
-        isEstimating = false
         estimateID = UUID()
+        lastExport = nil
         let snapshot = items
         let settings = options
-        refreshUI()
         convertTask = Task { await runConversion(items: snapshot, options: settings) }
+        refreshUI()
+        showStatus(String(format: L("正在处理 %d / %d…"), 0, snapshot.count))
+    }
+
+    @discardableResult
+    private func cancelConversion() -> Bool {
+        guard let convertTask else { return false }
+        if !isCancelling {
+            isCancelling = true
+            convertTask.cancel()
+            refreshUI()
+        }
+        return true
+    }
+
+    private struct ExportResult {
+        var outputs: [URL] = []
+        var failures: [String] = []
+        var cancelled = false
     }
 
     private func runConversion(items: [ConvertItem], options: ImageConversionOptions) async {
-        let total = items.count
-        var outputs: [URL] = []
-        var failures = 0
+        var result = ExportResult()
         for (index, item) in items.enumerated() {
             if Task.isCancelled { break }
-            await MainActor.run {
-                hintLabel.stringValue = String(format: L("转换中 %d / %d…"), index + 1, total)
-            }
+            showStatus(String(format: L("正在处理 %d / %d…"), index + 1, items.count))
             do {
                 let output = try await worker.convert(source: item.url, options: options)
-                outputs.append(output)
+                result.outputs.append(output)
             } catch is CancellationError {
                 break
             } catch {
-                failures += 1
-                Log.app.error("图片转换失败 \(item.url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                result.failures.append("\(item.url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        let cancelled = Task.isCancelled
-        await MainActor.run {
-            convertTask = nil
-            converting = false
-            refreshUI()
-            guard !cancelled else { return }
-            if failures > 0 {
-                Toast.showError(title: String(format: L("已转换 %d 张，失败 %d 张"), outputs.count, failures))
-            } else {
-                Toast.showSuccess(title: String(format: L("已转换 %d 张图片"), outputs.count))
-            }
-            if !outputs.isEmpty {
-                NSWorkspace.shared.activateFileViewerSelecting(outputs)
-            }
-        }
+        result.cancelled = Task.isCancelled
+        convertTask = nil
+        isCancelling = false
+        lastExport = result
+        showExportResult(result)
+        refreshUI()
+    }
+
+    private func showExportResult(_ result: ExportResult) {
+        var messages: [String] = []
+        if result.cancelled { messages.append(L("已取消处理")) }
+        if !result.outputs.isEmpty { messages.append(String(format: L("已保存 %d 张图片"), result.outputs.count)) }
+        if !result.failures.isEmpty { messages.append(String(format: L("%d 张图片处理失败"), result.failures.count)) }
+        showStatus(messages.joined(separator: " · "), detail: result.failures.isEmpty ? nil : result.failures.joined(separator: "\n"))
+    }
+
+    @objc private func revealOutputs() {
+        guard let outputs = lastExport?.outputs, !outputs.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(outputs)
     }
 
     // MARK: - 交互
@@ -452,8 +596,21 @@ final class ImageConvertToolController: NSObject {
         guard !converting else { return }
         let indexes = tableView.selectedRowIndexes
         guard !indexes.isEmpty else { return }
-        items.remove(atOffsets: IndexSet(indexes))
-        refreshUI()
+        let remaining = items.enumerated().compactMap { indexes.contains($0.offset) ? nil : $0.element }
+        let next = min(indexes.first ?? 0, remaining.count - 1)
+        let selection: Set<URL> = next >= 0 ? [remaining[next].url] : []
+        replaceQueue(with: remaining, selection: selection, actionName: L("移除所选"))
+        if remaining.isEmpty { window?.makeFirstResponder(addButton) }
+    }
+
+    @objc private func undoTapped() { _ = applyHistory(redo: false) }
+
+    private func applyHistory(redo: Bool) -> Bool {
+        guard !converting, redo ? queueHistory.canRedo : queueHistory.canUndo else { return false }
+        if redo { queueHistory.redo() } else { queueHistory.undo() }
+        undoButton.isEnabled = queueHistory.canUndo
+        window?.makeFirstResponder(items.isEmpty ? addButton : tableView)
+        return true
     }
 
     @objc private func formatChanged() {
@@ -461,19 +618,21 @@ final class ImageConvertToolController: NSObject {
         let index = formatPopup.indexOfSelectedItem
         guard index == 0 || formats.indices.contains(index - 1) else { return }
         format = index == 0 ? nil : formats[index - 1]
+        lastExport = nil
         refreshUI()
     }
 
     @objc private func qualityChanged() {
-        guard !converting else { return }
+        guard qualitySlider.isEnabled else { return }
         quality = qualitySlider.doubleValue.rounded() / 100
-        qualityLabel.stringValue = "\(Int((quality * 100).rounded()))%"
-        scheduleEstimates()
+        lastExport = nil
+        refreshUI()
     }
 
     @objc private func compressionChanged() {
-        guard !converting else { return }
-        skipsCompression = noCompressionButton.state == .on
+        guard preserveQualityButton.isEnabled else { return }
+        preservesQuality = preserveQualityButton.state == .on
+        lastExport = nil
         refreshUI()
     }
 }
@@ -483,12 +642,9 @@ final class ImageConvertToolController: NSObject {
 extension ImageConvertToolController: NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         estimateTask?.cancel()
-        convertTask?.cancel()
-        convertTask = nil
-        converting = false
         estimateWaiting = false
-        isEstimating = false
         estimateID = UUID()
+        cancelConversion()
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -521,7 +677,8 @@ extension ImageConvertToolController: NSTableViewDataSource, NSTableViewDelegate
             if let size = estimatedSizes[item.url] {
                 cell.stringValue = Self.byteString(Int64(size))
             } else {
-                cell.stringValue = estimateFailures.contains(item.url) ? L("无法估算") : "…"
+                cell.stringValue = estimateFailures[item.url] == nil ? "…" : L("无法估算")
+                cell.toolTip = estimateFailures[item.url]
             }
             cell.textColor = .secondaryLabelColor
         default:
@@ -532,9 +689,41 @@ extension ImageConvertToolController: NSTableViewDataSource, NSTableViewDelegate
     }
 }
 
+private final class ImageConvertWindow: NSWindow {
+    var onUndo: ((Bool) -> Bool)?
+    var onCancel: (() -> Bool)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        if event.charactersIgnoringModifiers?.lowercased() == "z",
+           modifiers == .command || modifiers == [.command, .shift],
+           onUndo?(modifiers.contains(.shift)) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if onCancel?() != true { super.cancelOperation(sender) }
+    }
+}
+
+private final class ImageConvertTableView: NSTableView {
+    var onDelete: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers.isEmpty, let key = event.charactersIgnoringModifiers, key == "\u{7f}" || key == "\u{f728}" {
+            onDelete?()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
 /// 接收拖入图片文件的容器
 final class ImageConvertDropView: NSView {
-    var onDrop: (([URL]) -> Void)?
+    var onDrop: (([URL]) -> Bool)?
     private var isDragTargeted = false { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
@@ -574,14 +763,20 @@ final class ImageConvertDropView: NSView {
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                                options: [.urlReadingFileURLsOnly: true]) as? [URL],
               !urls.isEmpty else { return false }
-        onDrop?(urls)
-        return true
+        return onDrop?(urls) ?? false
     }
 }
 
-struct ConvertItem: Sendable {
+private struct ConvertItem: Sendable {
     let url: URL
     let pixelWidth: Int
     let pixelHeight: Int
     let fileSize: Int
+    let sourceType: String
+    let hasMultipleFrames: Bool
+
+    func canAdjustQuality(for format: ImageOutputFormat?) -> Bool {
+        if hasMultipleFrames && (format == nil || format?.rawValue == sourceType) { return false }
+        return (format ?? ImageOutputFormat(rawValue: sourceType))?.supportsCompressionQuality ?? false
+    }
 }

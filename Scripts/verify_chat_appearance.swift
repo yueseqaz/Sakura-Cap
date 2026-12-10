@@ -57,7 +57,6 @@ enum ChatAppearanceChecks {
         let image = bitmap.cgImage!
         ImageConvertToolController.shared.show()
         ImageStitchToolController.shared.show()
-        ImageCompareToolController.shared.show()
         TranslationPresenter.shared.present()
         AIChatPresenter.shared.open(session: AIChatSession())
         AIHistoryPresenter.shared.open()
@@ -70,7 +69,7 @@ enum ChatAppearanceChecks {
         let status = StatusItemController(controller: RecordingController())
         status.showSettings()
         let documents = WindowPresentation.openedWindows
-        check(documents.count == 12, "All twelve ordinary window types must be registered for recovery: \(documents.map(\.title))")
+        check(documents.count == 11, "All eleven ordinary window types must be registered for recovery: \(documents.map(\.title))")
         for window in documents {
             check(window.level == .normal, "Ordinary window must not float: \(window.title)")
             check(!window.collectionBehavior.contains(.canJoinAllSpaces)
@@ -84,7 +83,6 @@ enum ChatAppearanceChecks {
         }
         let before = documents.count
         ImageConvertToolController.shared.show()
-        ImageCompareToolController.shared.show()
         AIHistoryPresenter.shared.open()
         check(WindowPresentation.openedWindows.count == before, "Reusing a document must not duplicate window-menu entries")
         let workbench = documents.first { $0.title.contains("policy.mp4") }!

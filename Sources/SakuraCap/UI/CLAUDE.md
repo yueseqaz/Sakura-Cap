@@ -11,8 +11,7 @@ members:
   CountdownOverlay.swift: 录制倒计时覆盖层，在采集写入前呈现。
   FPSOverlay.swift: 录制帧率悬浮提示，订阅实时采集统计。
   HotKeyRecorder.swift: 快捷键输入控件，采集组合键并写入设置。
-  ImageCompareWindow.swift: 双栏图片对比窗口，独立缩放并展示完整图片。
-  ImageConvertWindow.swift: 批量图片编码窗口，展示体积预估与实际编码预览。
+  ImageConvertWindow.swift: 批量图片编码窗口，提供可撤销的队列、实时编码预览和导出反馈。
   ImageStitchWindow.swift: 图片拼接窗口，承载自由布局、吸附与导出。
   LucideIcon.swift: Lucide 原生适配层，提供模板图、着色与 SwiftUI 图标。
   LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。

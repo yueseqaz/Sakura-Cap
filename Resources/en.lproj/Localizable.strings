@@ -461,7 +461,6 @@
 
 /* 截图对比 */
 "截图对比" = "Compare Screenshots";
-"对比" = "Compare";
 "截图对比：再截一张并排对比" = "Compare screenshots: capture another and compare side by side";
 "框选截图" = "Capture Region";
 "选择图片…" = "Choose Image…";
@@ -471,7 +470,6 @@
 "拖动分割线对比，可切换左右 / 上下" = "Drag the divider to compare; switch Left/Right or Top/Bottom";
 "已保存对比图" = "Comparison saved";
 "保存失败" = "Save failed";
-"选择要对比的图片" = "Choose an image to compare";
 
 /* GIF 导出 */
 "导出 GIF" = "Export GIF";
@@ -784,17 +782,8 @@
 "清除选区淡入淡出" = "Clear selection fades";
 
 /* 对比工具 Compare tool */
-"对比…" = "Compare…";
-"选择左图…" = "Choose left image…";
-"选择右图…" = "Choose right image…";
-"交换" = "Swap";
 "左图" = "Left";
 "右图" = "Right";
-"未选择" = "None";
-"拖入图片或点击下方按钮，两张图完整显示、保持宽高比" = "Drop images or use the buttons below; both images fully visible with aspect ratio preserved";
-"左：%@　右：%@　·　完整显示，保持宽高比" = "Left: %@　Right: %@　·　fully visible, aspect preserved";
-"拖入图片，或点击下方「选择」按钮" = "Drop an image here, or click a button below";
-"%d × %d px" = "%d × %d px";
 
 /* 工具：取色器与音频提取 Color picker & audio extract */
 "全局取色器" = "Color Picker";
@@ -818,6 +807,30 @@
 "请检查屏幕录制权限后重试" = "Check Screen Recording permission and try again";
 
 /* 图片格式转换 Image format conversion */
+"将图片拖到这里" = "Drop images here";
+"或按 ⌘O 选择图片" = "Or press ⌘O to choose images";
+"保留原格式" = "Keep Original Format";
+"保留画质" = "Preserve Quality";
+"质量越低，压缩越强。图片尺寸保持不变。" = "Lower quality can reduce file size. Pixel dimensions stay the same.";
+"不主动降低画质。有损格式使用最高质量，WebP 使用无损编码。" = "Use maximum quality for lossy formats and lossless encoding for WebP.";
+"%d 张图片" = "%d images";
+"%d 张已在列表中" = "%d already in the list";
+"%d 个文件无法读取" = "%d unreadable files";
+"转换图片" = "Convert Images";
+"压缩图片" = "Compress Images";
+"复制原始文件" = "Copy Original Files";
+"更改格式时，动态图或多页图片仅输出第一帧。" = "Changing formats exports only the first frame or page.";
+"当前没有可调节质量的图片。" = "Quality adjustment is unavailable for the current images and format.";
+"保留原格式和画质，直接复制原始文件。" = "Copies the original files with their format and quality intact.";
+"WebP 将使用无损编码。" = "WebP will use lossless encoding.";
+"将以最高质量编码。" = "Images will be encoded at maximum quality.";
+"PNG 通过降低颜色精度来缩小文件。" = "PNG compression reduces color precision to shrink the file.";
+"新文件保存在原文件旁边，保留原文件。" = "New files are saved alongside the originals.";
+"正在取消…" = "Canceling…";
+"正在处理 %d / %d…" = "Processing %d / %d…";
+"已取消处理" = "Processing canceled";
+"已保存 %d 张图片" = "%d images saved";
+"%d 张图片处理失败" = "%d images failed";
 "已打开的窗口" = "Open Windows";
 "没有已打开的窗口" = "No Open Windows";
 "置顶" = "Always on Top";
@@ -832,25 +845,12 @@
 "添加图片…" = "Add Images…";
 "质量" = "Quality";
 "预览" = "Preview";
-"None：保持每张图片的原始格式，只压缩；若未变小则保留原始数据" = "None: keep each image's original format and only compress; keep the original bytes if encoding would be larger";
-"None：不主动降低画质，只转换格式；有损格式使用最高质量，WebP 使用无损编码" = "None: convert without intentional quality reduction; lossy formats use maximum quality, WebP uses lossless encoding";
-"0–100：数值越低压缩越强；PNG/TIFF 通过降低颜色精度压缩，尺寸与透明度保持不变" = "0–100: lower values compress more; PNG/TIFF reduce color precision while keeping dimensions and transparency";
-"原格式" = "Original";
-"此格式不支持质量调节" = "This format has no adjustable quality";
 "当前设置的实际输出预览" = "Actual output preview for the current settings";
-"保持原格式时保留动画和多页图片；更改格式时仅转换首帧" = "Keeping the format preserves animations and multiple pages; changing formats converts only the first frame";
 "正在计算输出大小… %d / %d" = "Calculating output size… %d / %d";
-"拖入图片到这里，或点击「添加图片」" = "Drop images here, or click Add Images";
-"已添加 %d 张，输出格式 %@" = "%d image(s) added; output format %@";
-"转换中 %d / %d…" = "Converting %d / %d…";
-"已转换 %d 张图片" = "Converted %d image(s)";
-"已转换 %d 张，失败 %d 张" = "Converted %d, failed %d";
-"没有可转换的图片" = "No images to convert";
 "选择要转换的图片" = "Choose images to convert";
 "无法读取图片" = "Could not read image";
 "写入文件失败" = "Failed to write file";
 "此设备不支持该输出格式" = "This device does not support the output format";
-"转换后的图片保存在原文件旁边，不会覆盖已有文件" = "Converted images are saved next to the originals; existing files are never overwritten";
 "原始大小" = "Original size";
 "预计输出大小" = "Estimated size";
 "添加图片以预览输出大小" = "Add images to preview the output size";
@@ -860,7 +860,6 @@
 "增加 %.0f%%" = "%.0f%% larger";
 "无法估算" = "Unavailable";
 "部分图片无法估算，请检查源文件或更换格式" = "Some sizes are unavailable; check the source files or choose another format";
-"GIF 为静态图片" = "GIF output is a still image";
 "WebP 的宽高不能超过 16383 像素，请先缩小图片或选择其他格式" = "WebP dimensions cannot exceed 16383 pixels; resize the image first or choose another format";
 "动画及多页图片仅转换首帧；GIF 输出为静态图片" = "Only the first frame/page is converted; GIF output is a still image";
 
@@ -1009,17 +1008,14 @@
 "导出成功，但原文件删除失败" = "Exported successfully, but failed to delete original file";
 "已保存图片" = "Image Saved";
 "已关闭摄像头画中画" = "Camera PiP Closed";
-"已取消转换" = "Conversion Canceled";
 "已复制" = "Copied";
 "已复制到剪贴板" = "Copied to Clipboard";
 "已最小化" = "Minimized";
 "已添加 %d 张图片，无法读取 %d 张。" = "Added %d images; %d could not be read.";
 "已隐藏工具栏" = "Toolbar Hidden";
-"平分" = "50/50";
 "开始新对话" = "Start New Chat";
 "当前图片包含未保存的标注，关闭后将不会保留。" = "This image has unsaved annotations that will be lost if you close it.";
 "当前截屏包含未保存的标注，关闭后将不会保留。" = "This screenshot has unsaved annotations that will be lost if you close it.";
-"恢复左右 50/50 对比比例" = "Reset split to 50/50";
 "手动输入" = "Manual Input";
 "拖拽框选二维码或条码区域，按 Esc 取消" = "Drag to select QR or barcode area, press Esc to cancel";
 "拖拽框选截图区域，按 Esc 取消" = "Drag to select capture area, press Esc to cancel";
