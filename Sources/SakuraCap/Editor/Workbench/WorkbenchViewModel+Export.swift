@@ -21,10 +21,11 @@ extension WorkbenchViewModel {
 
     func exportTapped() {
         guard duration > 0.05 else { status = L("裁剪区间太短"); return }
+        guard !isExporting, let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         if editingAnnotationID != nil { finishAnnotationSelection(commit: true) }
-        let outURL = Self.availableURL(for: Self.outputURL(for: sourceURL))
+        let outURL = exportURL(in: directory, ext: isAudioOnly ? "m4a" : "mp4")
         let alert = NSAlert()
-        alert.messageText = L("导出剪辑后的视频")
+        alert.messageText = isAudioOnly ? L("导出剪辑后的音频") : L("导出剪辑后的视频")
         alert.informativeText = String(format: L("将导出为「%@」。"), outURL.lastPathComponent)
         let checkbox = NSButton(checkboxWithTitle: L("导出后删除原文件"), target: nil, action: nil)
         checkbox.state = .off
@@ -114,8 +115,9 @@ extension WorkbenchViewModel {
 
     func exportGIFTapped() {
         guard duration > 0.05 else { status = L("裁剪区间太短"); return }
+        guard !isExporting, let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         if editingAnnotationID != nil { finishAnnotationSelection(commit: true) }
-        let outURL = Self.availableURL(for: Self.gifOutputURL(for: sourceURL))
+        let outURL = exportURL(in: directory, ext: "gif")
         let alert = NSAlert()
         alert.messageText = L("导出 GIF")
         alert.informativeText = String(format: L("将导出为「%@」。"), outURL.lastPathComponent)
@@ -173,7 +175,7 @@ extension WorkbenchViewModel {
 
     /// 截帧：把播放头所在帧（含特效与标注）存为 PNG，并打开标注编辑器
     func captureFrameTapped() {
-        guard !isExporting, let dir = OutputDirectoryPicker.ensureDirectory(current: AppSettings.shared.outputDirectory) else { return }
+        guard !isExporting, let dir = OutputDirectoryPicker.ensureDirectory() else { return }
         if editingAnnotationID != nil { finishAnnotationSelection(commit: true) }
         player.pause()
         isPlaying = false
@@ -189,9 +191,8 @@ extension WorkbenchViewModel {
         Task { @MainActor in
             do {
                 let cg = try await generator.image(at: time).image
-                let url = dir.appendingPathComponent(FileName.make(ext: "png"))
                 guard let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
-                try data.write(to: url, options: .atomic)
+                let url = try FileName.write(data, to: dir.appendingPathComponent(FileName.make(ext: "png")))
                 status = String(format: L("已截帧 %@"), url.lastPathComponent)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 AnnotationEditorController.shared.open(image: cg, suggestedName: url.lastPathComponent, source: .existingFile)
@@ -259,30 +260,9 @@ extension WorkbenchViewModel {
 
     // MARK: - 文件名
 
-    private static func outputURL(for url: URL) -> URL {
-        let dir = url.deletingLastPathComponent()
-        let base = url.deletingPathExtension().lastPathComponent
-        let ext = (url.pathExtension.lowercased() == "m4a" || url.pathExtension.lowercased() == "mp3") ? "m4a" : "mp4"
-        return dir.appendingPathComponent("\(base) - \(L("剪辑")).\(ext)")
-    }
-
-    private static func gifOutputURL(for url: URL) -> URL {
-        let dir = url.deletingLastPathComponent()
-        let base = url.deletingPathExtension().lastPathComponent
-        return dir.appendingPathComponent("\(base) - \(L("剪辑")).gif")
-    }
-
-    private static func availableURL(for preferred: URL) -> URL {
-        guard FileManager.default.fileExists(atPath: preferred.path) else { return preferred }
-        let base = preferred.deletingPathExtension()
-        for index in 2...9999 {
-            let candidate = base.deletingLastPathComponent()
-                .appendingPathComponent("\(base.lastPathComponent) \(index)")
-                .appendingPathExtension(preferred.pathExtension)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return base.deletingLastPathComponent()
-            .appendingPathComponent("\(base.lastPathComponent) \(UUID().uuidString)")
-            .appendingPathExtension(preferred.pathExtension)
+    func exportURL(in directory: URL, ext: String) -> URL {
+        let base = sourceURL.deletingPathExtension().lastPathComponent
+        let preferred = directory.appendingPathComponent("\(base) - \(L("剪辑"))").appendingPathExtension(ext)
+        return FileName.availableURL(for: preferred)
     }
 }

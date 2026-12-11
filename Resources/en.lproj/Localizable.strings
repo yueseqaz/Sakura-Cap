@@ -193,7 +193,12 @@
 "显示器" = "Display";
 
 /* 输出目录面板 */
-"选择 Sakura-Cap 录制文件的保存目录" = "Choose where Sakura-Cap saves recordings";
+"选择录屏、截图、录音和导出文件的保存位置。" = "Choose where to save recordings, screenshots, audio, and exported files.";
+"无法写入所选文件夹" = "Cannot Write to the Selected Folder";
+"选择文件夹…" = "Choose Folder…";
+"录屏、截图、录音和导出的文件均保存到此文件夹。" = "Screen recordings, screenshots, audio recordings, and exports are saved here.";
+"新文件保存到设置中的输出目录。" = "New files go to the output folder in Settings.";
+"导出剪辑后的音频" = "Export Edited Audio";
 
 /* 录制完成通知 */
 "录制完成" = "Recording Finished";
@@ -825,7 +830,6 @@
 "WebP 将使用无损编码。" = "WebP will use lossless encoding.";
 "将以最高质量编码。" = "Images will be encoded at maximum quality.";
 "PNG 通过降低颜色精度来缩小文件。" = "PNG compression reduces color precision to shrink the file.";
-"新文件保存在原文件旁边，保留原文件。" = "New files are saved alongside the originals.";
 "正在取消…" = "Canceling…";
 "正在处理 %d / %d…" = "Processing %d / %d…";
 "已取消处理" = "Processing canceled";
@@ -892,7 +896,7 @@
 "图片拼接画布" = "Image stitching canvas";
 "%d 张 · %d × %d px" = "%d images · %d × %d px";
 "复制图片" = "Copy Image";
-"导出 PNG…" = "Export PNG…";
+"导出 PNG" = "Export PNG";
 "已复制拼接图片" = "Stitched image copied";
 "已添加 %d 张图片。无法读取 %d 张；画布最多容纳 32 张。" = "Added %d images. Could not read %d; the canvas holds up to 32 images.";
 "恢复原始尺寸" = "Original Size";

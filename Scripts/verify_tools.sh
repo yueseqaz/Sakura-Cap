@@ -14,6 +14,7 @@ swiftc -parse-as-library -framework SwiftUI -I ThirdParty/libwebp/include \
     Sources/SakuraCap/UI/Motion.swift \
     Sources/SakuraCap/UI/SettingsAppearance.swift \
     Sources/SakuraCap/Platform/WindowPresentation.swift \
+    Sources/SakuraCap/Support/OutputDirectoryPicker.swift \
     Sources/SakuraCap/UI/ImageConvertWindow.swift \
     Sources/SakuraCap/UI/ColorPickerOverlay.swift \
     Sources/SakuraCapCore/ImageConversion.swift \

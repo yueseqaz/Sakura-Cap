@@ -25,17 +25,12 @@ enum AudioExtractTool {
             Toast.show(title: L("无法开始提取"), detail: nil)
             return
         }
-        guard let dir = OutputDirectoryPicker.ensureDirectory(current: AppSettings.shared.outputDirectory) else { return }
+        guard let dir = OutputDirectoryPicker.ensureDirectory() else { return }
 
         // 输出文件名：源文件名 - 音频.m4a，重名自动追加序号，绝不覆盖
         let baseName = url.deletingPathExtension().lastPathComponent
         let suffix = L("音频")
-        var output = dir.appendingPathComponent("\(baseName) - \(suffix).m4a")
-        var counter = 2
-        while FileManager.default.fileExists(atPath: output.path) {
-            output = dir.appendingPathComponent("\(baseName) - \(suffix) \(counter).m4a")
-            counter += 1
-        }
+        let output = FileName.availableURL(for: dir.appendingPathComponent("\(baseName) - \(suffix).m4a"))
 
         Toast.show(title: L("正在提取音频…"), detail: url.lastPathComponent)
         session.outputURL = output

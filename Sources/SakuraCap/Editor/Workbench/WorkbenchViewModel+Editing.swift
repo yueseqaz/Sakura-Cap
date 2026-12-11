@@ -659,17 +659,11 @@ extension WorkbenchViewModel {
             guard e > s else { return nil }
             return (s, e, cue.text)
         }
-        guard !cues.isEmpty, !isExporting else { return }
-        let dir = sourceURL.deletingLastPathComponent()
+        guard !cues.isEmpty, !isExporting, let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         let base = sourceURL.deletingPathExtension().lastPathComponent
-        var url = dir.appendingPathComponent("\(base).srt")
-        var index = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = dir.appendingPathComponent("\(base) \(index).srt")
-            index += 1
-        }
+        let preferred = directory.appendingPathComponent(base).appendingPathExtension("srt")
         do {
-            try Self.srtText(cues: cues).write(to: url, atomically: true, encoding: .utf8)
+            let url = try FileName.write(Data(Self.srtText(cues: cues).utf8), to: preferred)
             status = String(format: L("已导出 %@"), url.lastPathComponent)
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } catch {

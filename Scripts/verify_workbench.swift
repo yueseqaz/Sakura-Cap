@@ -68,12 +68,56 @@ enum WorkbenchChecks {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         verifySettings()
+        try verifyOutputDirectory(in: directory)
         let audioURL = directory.appendingPathComponent("fixture.wav")
         try makeAudio(at: audioURL)
         try await verifyMiMo(audioURL: audioURL, directory: directory)
         try await verifyWatermark(audioURL: audioURL, directory: directory)
         print("Workbench / MiMo regressions passed: \(count) assertions")
         return count
+    }
+
+    private static func verifyOutputDirectory(in root: URL) throws {
+        let domain = "com.sakura.output-directory-checks.\(UUID())"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let output = root.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let settings = AppSettings(defaults: defaults)
+        var picks = 0
+        let first = OutputDirectoryPicker.ensureDirectory(settings: settings) {
+            picks += 1
+            return output
+        }
+        check(first == output && picks == 1, "The first save asks for and uses the selected output folder")
+        let reloaded = AppSettings(defaults: defaults)
+        let second = OutputDirectoryPicker.ensureDirectory(settings: reloaded) {
+            picks += 1
+            return nil
+        }
+        check(second?.path == output.path && picks == 1, "A later launch reuses the saved folder without asking")
+
+        let source = root.appendingPathComponent("input.wav")
+        let originalData = Data("original".utf8)
+        try originalData.write(to: source)
+        reloaded.outputDirectory = source
+        let cancelled = OutputDirectoryPicker.ensureDirectory(settings: reloaded) { nil }
+        check(cancelled == nil && reloaded.outputDirectory == source, "An invalid location requires a new selection and cancellation preserves the setting")
+        let replacement = OutputDirectoryPicker.ensureDirectory(settings: reloaded) { output }
+        check(replacement == output && reloaded.outputDirectory == output, "A file in place of a folder can be repaired and the replacement is saved")
+
+        let model = WorkbenchViewModel(url: source)
+        let preferred = model.exportURL(in: output, ext: "m4a")
+        check(preferred.deletingLastPathComponent().path == output.path && preferred.pathExtension == "m4a",
+              "Edited audio uses the output folder and the matching extension, even for WAV input")
+        try originalData.write(to: preferred)
+        let secondOutput = model.exportURL(in: output, ext: "m4a")
+        let newData = Data("new".utf8)
+        let written = try FileName.write(newData, to: preferred)
+        check(written == secondOutput && written.lastPathComponent.hasSuffix(" 2.m4a"),
+              "Export path generation and binary saves both choose a new name for collisions")
+        let preserved = try Data(contentsOf: preferred)
+        check(preserved == originalData, "Saving another export leaves existing output intact")
     }
 
     private static func verifySettings() {

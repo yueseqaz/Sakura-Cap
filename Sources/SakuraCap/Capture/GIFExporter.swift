@@ -49,14 +49,12 @@ enum GIFExporter {
                        videoComposition: AVVideoComposition? = nil,
                        fps: Int = 12,
                        to outputURL: URL) async throws {
-        do {
-            try await writeFrames(asset: asset, timeRange: timeRange, size: size,
-                                  videoComposition: videoComposition, fps: fps, to: outputURL)
-        } catch {
-            // 半成品/空文件不留盘（CGImageDestination 建立时即创建文件）
-            try? FileManager.default.removeItem(at: outputURL)
-            throw error
-        }
+        let stagingURL = outputURL.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).gif")
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        try await writeFrames(asset: asset, timeRange: timeRange, size: size,
+                              videoComposition: videoComposition, fps: fps, to: stagingURL)
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: stagingURL, to: outputURL)
     }
 
     private static func writeFrames(asset: AVAsset,

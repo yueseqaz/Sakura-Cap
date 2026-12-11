@@ -99,10 +99,10 @@ public actor ImageConversionWorker {
         }
     }
 
-    public func convert(source: URL, options: ImageConversionOptions) throws -> URL {
+    public func convert(source: URL, options: ImageConversionOptions, directory: URL? = nil) throws -> URL {
         try autoreleasepool {
             let data = try Self.encodedData(source: source, options: options)
-            let folder = source.deletingLastPathComponent()
+            let folder = directory ?? source.deletingLastPathComponent()
             let base = source.deletingPathExtension().lastPathComponent
             var suffix = 1
             while true {

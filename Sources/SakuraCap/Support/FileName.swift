@@ -28,6 +28,37 @@ enum FileName {
         "\(base(pattern: pattern, date: date, random: random)).\(ext)"
     }
 
+    static func availableURL(for preferred: URL, excluding: Set<URL> = []) -> URL {
+        var url = preferred
+        var suffix = 2
+        while excluding.contains(url) || FileManager.default.fileExists(atPath: url.path) {
+            url = numberedURL(preferred, suffix: suffix)
+            suffix += 1
+        }
+        return url
+    }
+
+    static func write(_ data: Data, to preferred: URL) throws -> URL {
+        var url = preferred
+        var suffix = 2
+        while true {
+            try Task.checkCancellation()
+            do {
+                try data.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists {
+                url = numberedURL(preferred, suffix: suffix)
+                suffix += 1
+            }
+        }
+    }
+
+    private static func numberedURL(_ preferred: URL, suffix: Int) -> URL {
+        preferred.deletingLastPathComponent()
+            .appendingPathComponent("\(preferred.deletingPathExtension().lastPathComponent) \(suffix)")
+            .appendingPathExtension(preferred.pathExtension)
+    }
+
     /// 去掉文件名中不安全的字符。
     static func sanitize(_ name: String) -> String {
         name

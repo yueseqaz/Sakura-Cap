@@ -3,6 +3,13 @@ import ImageIO
 import UniformTypeIdentifiers
 import Darwin
 
+// Standalone harness: only the settings read by these native tools.
+final class AppSettings {
+    static let shared = AppSettings()
+    var outputDirectory: URL?
+    var fileNamePattern = "stitch-fixture"
+}
+
 func L(_ key: String) -> String {
     guard ProcessInfo.processInfo.environment["SAKURA_TEST_LANGUAGE"] == "en",
           let bundle = Bundle(path: "Resources/en.lproj") else { return key }
@@ -317,6 +324,18 @@ enum StitchChecks {
         let copiedSource = CGImageSourceCreateWithData(copied as CFData, nil)!
         let copiedImage = CGImageSourceCreateImageAtIndex(copiedSource, 0, nil)!
         check(copiedImage.width == Int(canvas.document.outputBounds.width), "Copy exports actual canvas resolution")
+        let outputDirectory = folder.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: false)
+        AppSettings.shared.outputDirectory = outputDirectory
+        defer { AppSettings.shared.outputDirectory = nil }
+        let firstSave = outputDirectory.appendingPathComponent("stitch-fixture.png")
+        let secondSave = outputDirectory.appendingPathComponent("stitch-fixture 2.png")
+        click("导出 PNG", window: window)
+        try await waitUntil { !canvas.isBusy }
+        check(FileManager.default.fileExists(atPath: firstSave.path), "Save writes directly to the configured folder")
+        click("导出 PNG", window: window)
+        try await waitUntil { !canvas.isBusy }
+        check(FileManager.default.fileExists(atPath: secondSave.path), "Saving again keeps both exports")
         canvas.selectedID = first.id
         click("移除图片", window: window)
         check(canvas.document.images.count == 1 && canvas.selectedID == nil, "Remove only selected image")

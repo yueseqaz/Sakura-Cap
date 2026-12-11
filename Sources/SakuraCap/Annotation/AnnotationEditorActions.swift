@@ -307,13 +307,13 @@ final class AnnotationEditorActions: NSObject {
               let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
         suspend()
         defer { resume() }
-        guard let dir = OutputDirectoryPicker.ensureDirectory(current: AppSettings.shared.outputDirectory) else { return }
-        let url = dir.appendingPathComponent(suggestedName)
+        guard let dir = OutputDirectoryPicker.ensureDirectory() else { return }
+        let url: URL
         do {
-            try data.write(to: url, options: .atomic)
+            url = try FileName.write(data, to: dir.appendingPathComponent(suggestedName))
         } catch {
             // 保存失败绝不能假装成功：不弹 Finder、不发已保存通知、不关窗，留着让用户重试
-            Log.app.error("截图保存失败: \(url.path, privacy: .public) \(error.localizedDescription, privacy: .public)")
+            Log.app.error("截图保存失败: \(dir.path, privacy: .public) \(error.localizedDescription, privacy: .public)")
             Toast.showError(title: L("保存失败"), detail: error.localizedDescription, level: toastLevel)
             return
         }

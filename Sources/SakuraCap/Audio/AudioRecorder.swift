@@ -30,7 +30,6 @@ final class AudioFileWriter {
 
     init(fileURL: URL, tracks: [AudioTrackSetup]) throws {
         self.fileURL = fileURL
-        try? FileManager.default.removeItem(at: fileURL)
         writer = try AVAssetWriter(outputURL: fileURL, fileType: .m4a)
         var inputs: [AudioTrackKind: AVAssetWriterInput] = [:]
         var expected: [AudioTrackKind: (Double, Int)] = [:]
@@ -270,7 +269,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
     func start(_ source: Source) {
         guard state == .idle else { return }
         guard permissionsSatisfied(source) else { return }
-        guard let directory = OutputDirectoryPicker.ensureDirectory(current: AppSettings.shared.outputDirectory) else { return }
+        guard let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         Task { await beginRecording(source: source, directory: directory) }
     }
 
@@ -292,7 +291,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
             if source.wantsSystem {
                 tracks.append(AudioTrackSetup(kind: .system, sampleRate: 48000, channels: 2))
             }
-            let url = directory.appendingPathComponent(FileName.make(ext: "m4a"))
+            let url = FileName.availableURL(for: directory.appendingPathComponent(FileName.make(ext: "m4a")))
             let writer = try AudioFileWriter(fileURL: url, tracks: tracks)
             writer.arm()
             self.writer = writer

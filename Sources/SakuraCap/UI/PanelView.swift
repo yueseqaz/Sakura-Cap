@@ -556,11 +556,17 @@ struct PanelView: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    Button("更改…") { viewModel.chooseOutputDirectory() }
+                    Button(settings.outputDirectory == nil ? L("选择文件夹…") : L("更改…")) {
+                        viewModel.chooseOutputDirectory()
+                    }
                     Button("打开文件夹") {
                         if let directory = settings.outputDirectory { NSWorkspace.shared.open(directory) }
                     }.disabled(settings.outputDirectory == nil)
                 }
+                Text(L("录屏、截图、录音和导出的文件均保存到此文件夹。"))
+                    .font(SettingsAppearance.detailFont)
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             group("语言") {
                 settingRow("界面语言") {

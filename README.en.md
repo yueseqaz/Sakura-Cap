@@ -104,6 +104,8 @@ cd Sakura-Cap
 
 ## Usage
 
+Choose an output folder in Settings → General once. Screen recordings, screenshots you save, audio recordings, and exports all go there. You can also choose the folder the first time you save.
+
 1. Click the menu-bar icon → "Start Recording / Audio Recording / Screenshot / Translate / AI / Tools", or press the global hotkeys you configured
 2. After selecting the area, a floating HUD appears at the bottom of the screen: pick resolution, toggle mic / system audio / camera / click indicator / key display, then press **▶**
 3. Pause / resume / stop while recording; screenshot / OCR / scrolling capture live under the "Screenshot" submenu (scrolling capture asks for auto or manual mode after region selection)

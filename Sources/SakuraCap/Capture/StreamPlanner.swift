@@ -69,7 +69,7 @@ enum StreamPlanner {
                                         filter: filter,
                                         config: baseConfig(settings: settings, width: w, height: h, source: source,
                                                            capturesAudio: capturesAudio),
-                                        fileURL: fileURL(in: directory, stamp: stamp, suffix: suffix),
+                                        fileURL: fileURL(in: directory, stamp: stamp, suffix: suffix, excluding: Set(specs.map(\.fileURL))),
                                         pixelWidth: w,
                                         pixelHeight: h,
                                         cropRect: nil,
@@ -156,7 +156,8 @@ enum StreamPlanner {
         return config
     }
 
-    private static func fileURL(in directory: URL, stamp: String, suffix: String) -> URL {
-        directory.appendingPathComponent("\(stamp)\(FileName.sanitize(suffix)).mp4")
+    private static func fileURL(in directory: URL, stamp: String, suffix: String, excluding: Set<URL> = []) -> URL {
+        let preferred = directory.appendingPathComponent("\(stamp)\(FileName.sanitize(suffix)).mp4")
+        return FileName.availableURL(for: preferred, excluding: excluding)
     }
 }

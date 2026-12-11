@@ -47,7 +47,6 @@ final class FileWriter {
          audioTracks: [AudioTrackSetup] = []) throws {
         self.fileURL = fileURL
         self.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, frameRate)))
-        try? FileManager.default.removeItem(at: fileURL)
         writer = try AVAssetWriter(outputURL: fileURL, fileType: .mp4)
 
         var compression: [String: Any] = [

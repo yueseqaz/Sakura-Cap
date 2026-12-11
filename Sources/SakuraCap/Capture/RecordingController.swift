@@ -125,11 +125,10 @@ final class RecordingController: ObservableObject {
         guard gen == generation else { return }
 
         // 2. 输出目录（必须由用户选择）
-        guard let directory = OutputDirectoryPicker.ensureDirectory(current: settings.outputDirectory) else {
+        guard OutputDirectoryPicker.ensureDirectory() != nil else {
             abort(L("未选择输出目录，已取消录制"), showAlert: false)
             return
         }
-        settings.outputDirectory = directory
 
         // 3. 刷新可采集内容（含窗口、显示器，天然覆盖热插拔）
         let catalog = DisplayCatalog.shared

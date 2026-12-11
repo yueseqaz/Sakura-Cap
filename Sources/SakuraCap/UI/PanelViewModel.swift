@@ -35,9 +35,7 @@ final class PanelViewModel: ObservableObject {
     }
 
     func chooseOutputDirectory() {
-        if let url = OutputDirectoryPicker.pick() {
-            AppSettings.shared.outputDirectory = url
-        }
+        OutputDirectoryPicker.changeDirectory()
     }
 
     func ensureMicrophonePermission() {

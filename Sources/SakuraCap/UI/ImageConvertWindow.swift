@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// 批量图片格式转换：质量滑块、实际编码大小预览；输出保存在原文件旁边，绝不覆盖。
+/// 批量图片格式转换：质量滑块、实际编码大小预览；使用共享输出目录，保留原文件。
 @MainActor
 final class ImageConvertToolController: NSObject {
     static let shared = ImageConvertToolController()
@@ -393,10 +393,10 @@ final class ImageConvertToolController: NSObject {
         } else if format == .png || (format == nil && items.contains { $0.sourceType == ImageOutputFormat.png.rawValue }) {
             message = L("PNG 通过降低颜色精度来缩小文件。")
         } else {
-            message = L("新文件保存在原文件旁边，保留原文件。")
+            message = L("新文件保存到设置中的输出目录。")
         }
         contextLabel.stringValue = message
-        contextLabel.toolTip = message + "\n" + L("新文件保存在原文件旁边，保留原文件。")
+        contextLabel.toolTip = message + "\n" + L("新文件保存到设置中的输出目录。")
     }
 
     private static func secondaryLabel() -> NSTextField {
@@ -511,14 +511,14 @@ final class ImageConvertToolController: NSObject {
     // MARK: - 转换
 
     @objc private func convertTapped() {
-        guard !cancelConversion(), !items.isEmpty else { return }
+        guard !cancelConversion(), !items.isEmpty, let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         estimateTask?.cancel()
         estimateWaiting = false
         estimateID = UUID()
         lastExport = nil
         let snapshot = items
         let settings = options
-        convertTask = Task { await runConversion(items: snapshot, options: settings) }
+        convertTask = Task { await runConversion(items: snapshot, options: settings, directory: directory) }
         refreshUI()
         showStatus(String(format: L("正在处理 %d / %d…"), 0, snapshot.count))
     }
@@ -540,13 +540,13 @@ final class ImageConvertToolController: NSObject {
         var cancelled = false
     }
 
-    private func runConversion(items: [ConvertItem], options: ImageConversionOptions) async {
+    private func runConversion(items: [ConvertItem], options: ImageConversionOptions, directory: URL) async {
         var result = ExportResult()
         for (index, item) in items.enumerated() {
             if Task.isCancelled { break }
             showStatus(String(format: L("正在处理 %d / %d…"), index + 1, items.count))
             do {
-                let output = try await worker.convert(source: item.url, options: options)
+                let output = try await worker.convert(source: item.url, options: options, directory: directory)
                 result.outputs.append(output)
             } catch is CancellationError {
                 break

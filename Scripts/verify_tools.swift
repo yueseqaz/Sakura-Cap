@@ -3,6 +3,12 @@ import AppKit
 import ImageIO
 import Darwin
 
+// Standalone harness: only the settings read by these native tools.
+final class AppSettings {
+    static let shared = AppSettings()
+    var outputDirectory: URL?
+}
+
 func L(_ key: String) -> String {
     guard let language = ProcessInfo.processInfo.environment["SAKURA_TEST_LANGUAGE"],
           let bundle = Bundle(path: "Resources/\(language).lproj") else { return key }
@@ -104,6 +110,10 @@ enum ToolRegressionChecks {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let outputDirectory = folder.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: false)
+        AppSettings.shared.outputDirectory = outputDirectory
+        defer { AppSettings.shared.outputDirectory = nil }
         let fixture = folder.appendingPathComponent("fixture.png")
         try writeFixture(encodingFixture(), to: fixture)
         format.selectItem(withTitle: "JPEG")
@@ -234,8 +244,10 @@ enum ToolRegressionChecks {
         check(summary.toolTip?.contains(secondFixture.lastPathComponent) == true, "Preview failures must name the affected file")
         convert.performClick(nil)
         try await waitForExport(convert: convert)
-        let copied = try Data(contentsOf: folder.appendingPathComponent("fixture 2.png"))
-        check(copied.count == originalSize, "A partial export must keep successful output")
+        let copied = try Data(contentsOf: outputDirectory.appendingPathComponent("fixture.png"))
+        check(copied.count == originalSize, "A partial export must save successful output in the configured folder")
+        check(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("fixture 2.png").path),
+              "Image conversion must not save next to the source when an output folder is configured")
         check(summary.stringValue.contains(String(format: L("已保存 %d 张图片"), 1)) &&
               summary.stringValue.contains(String(format: L("%d 张图片处理失败"), 1)), "Show successful and failed counts together")
         check(!descendants(of: container).compactMap { $0 as? NSButton }.filter {

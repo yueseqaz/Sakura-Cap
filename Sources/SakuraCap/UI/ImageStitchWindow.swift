@@ -122,7 +122,7 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         self.zoomLabel = zoom
         let fit = button("适应画布", #selector(fitTapped))
         let copy = button("复制图片", #selector(copyTapped))
-        let save = button("导出 PNG…", #selector(saveTapped))
+        let save = button("导出 PNG", #selector(saveTapped))
         exportControls = [copy, save]
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
@@ -377,14 +377,9 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
     @objc private func zoomOutTapped() { canvas?.setZoom((canvas?.zoom ?? 1) / 1.25) }
     @objc private func copyTapped() { export(to: nil) }
     @objc private func saveTapped() {
-        guard !busy, canvas?.document.canExport == true else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = L("拼接图片") + ".png"
-        panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window!) { [weak self] response in
-            if response == .OK, let url = panel.url { self?.export(to: url) }
-        }
+        guard !busy, canvas?.document.canExport == true,
+              let directory = OutputDirectoryPicker.ensureDirectory() else { return }
+        export(to: directory.appendingPathComponent(FileName.make(ext: "png")))
     }
 
     private func export(to url: URL?) {
@@ -396,25 +391,25 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
         operation = token
         refresh()
         task = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () throws -> Data? in
+            let worker = Task.detached(priority: .userInitiated) { () throws -> (data: Data?, savedURL: URL?) in
                 try autoreleasepool {
                     let data = try StitchRenderer.pngData(document)
                     try Task.checkCancellation()
-                    if let url { try data.write(to: url, options: .atomic); return nil }
-                    return data
+                    if let url { return (nil, try FileName.write(data, to: url)) }
+                    return (data, nil)
                 }
             }
             do {
-                let data = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                let result = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
                 guard !Task.isCancelled, let self, self.operation == token else { return }
                 self.busy = false
                 self.refresh()
-                if let data {
+                if let data = result.data {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setData(data, forType: .png)
                     Toast.showSuccess(title: L("已复制拼接图片"))
                 } else {
-                    Toast.showSuccess(title: L("拼接图片已保存"), detail: url?.lastPathComponent)
+                    Toast.showSuccess(title: L("拼接图片已保存"), detail: result.savedURL?.lastPathComponent)
                 }
             } catch {
                 guard !Task.isCancelled, let self, self.operation == token else { return }

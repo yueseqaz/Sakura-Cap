@@ -14,6 +14,8 @@ swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" -framework SwiftU
     Sources/SakuraCap/UI/SettingsAppearance.swift \
     Sources/SakuraCap/Support/Toast.swift \
     Sources/SakuraCap/Platform/WindowPresentation.swift \
+    Sources/SakuraCap/Support/OutputDirectoryPicker.swift \
+    Sources/SakuraCap/Support/FileName.swift \
     Sources/SakuraCap/UI/ImageStitchWindow.swift \
     Scripts/verify_image_stitch.swift -o "$TEMP_DIR/verify-image-stitch"
 for language in zh en; do
