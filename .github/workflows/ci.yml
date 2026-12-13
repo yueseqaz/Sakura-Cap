@@ -34,6 +34,9 @@ jobs:
       - name: Window levels, pinning, recovery and alert regressions
         run: bash Scripts/verify_window_presentation.sh
 
+      - name: Recording HUD centering regression
+        run: bash Scripts/verify_hud_centering.sh
+
       - name: Tool window and color picker regressions
         run: bash Scripts/verify_tools.sh
 

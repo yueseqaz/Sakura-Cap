@@ -2,6 +2,11 @@ import AppKit
 
 // Worker mode must exit before creating AppDelegate or scheduling OCR prewarm.
 if OCRWorker.runIfRequested() { exit(0) }
+// 录制探针：同样在 AppDelegate 之前接管，用于首帧亮度回归。
+if RecordingProbe.runIfRequested() { exit(0) }
+if RecordingProbe.runWriterIfRequested() { exit(0) }
+if RecordingProbe.runRegionIfRequested() { exit(0) }
+if RecordingProbe.runHUDIfRequested() { exit(0) }
 
 // Sakura-Cap 入口：无 Dock 图标（LSUIElement + accessory policy），全部 UI 挂在状态栏。
 MainActor.assumeIsolated {

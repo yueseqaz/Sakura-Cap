@@ -36,6 +36,10 @@ enum PermissionCenter {
         CGPreflightScreenCaptureAccess()
     }
 
+    /// 请求「屏幕录制」权限：首次调用会弹系统授权框；已拒绝则直接返回 false（需去系统设置手动勾选）
+    @discardableResult
+    static func requestScreenCapture() -> Bool { CGRequestScreenCaptureAccess() }
+
     static var microphoneDenied: Bool {
         microphoneAccess == .denied || microphoneAccess == .restricted
     }

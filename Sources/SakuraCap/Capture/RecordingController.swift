@@ -58,6 +58,9 @@ final class RecordingController: ObservableObject {
         state = .ready
     }
 
+    /// 仅供 `--hud-probe` 回归：直接切换状态而不启动采集，用来复现 HUD 在各状态下的布局。
+    func setStateForProbe(_ next: State) { state = next }
+
     /// 取消「待开始」状态
     func cancelArmed() {
         guard state == .ready else { return }

@@ -78,6 +78,8 @@ for s in 16 32 128 256 512; do
     sips -z "$d" "$d" "$ICON_PNG" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$CONTENTS/Resources/AppIcon.icns"
+# 中间产物用完即删：build/ 下只保留最终的 .app，避免每次构建堆一份 iconset
+rm -rf "$ICONSET"
 
 # ---- 本地化资源（*.lproj/Localizable.strings）----
 find Resources -maxdepth 1 -name '*.lproj' -exec cp -R {} "$CONTENTS/Resources/" \;
