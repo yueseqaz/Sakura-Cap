@@ -17,7 +17,9 @@ final class RecordingHUDController {
     private var screenObserver: NSObjectProtocol?
     private var moveObserver: NSObjectProtocol?
     private var userMoved = false
-    private var isProgrammaticMove = false
+    /// 程序化动画（淡入位移、宽度变化）也会发 didMove；在这之前一律不当作“用户拖动”，
+    /// 否则 HUD 会锚在动画中途的 midX 上，每次状态切换都向左/向右累积漂移。
+    private var moveSuppressedUntil: Date = .distantPast
 
     init(controller: RecordingController) {
         self.controller = controller
@@ -98,6 +100,7 @@ final class RecordingHUDController {
     private func hide() {
         userMoved = false
         guard let window, window.isVisible else { return }
+        suppressMoveDetection()
         Motion.fadeOutWindow(window, slideY: Motion.reduceMotion ? 0 : -6, duration: Motion.fast)
     }
 
@@ -126,7 +129,9 @@ final class RecordingHUDController {
             forName: NSWindow.didMoveNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isProgrammaticMove else { return }
+                guard let self, Date() >= self.moveSuppressedUntil else { return }
+                // 只有按住鼠标的移动才是用户拖动；动画帧没有按键，直接忽略。
+                guard NSEvent.pressedMouseButtons != 0 else { return }
                 self.userMoved = true
             }
         }
@@ -166,9 +171,13 @@ final class RecordingHUDController {
     }
 
     private func setFrameProgrammatically(_ window: NSWindow, frame: NSRect, animate: Bool) {
-        isProgrammaticMove = true
+        suppressMoveDetection()
         Motion.setFrame(window, to: frame, display: true, animate: animate, duration: Motion.fast)
-        isProgrammaticMove = false
+    }
+
+    /// 覆盖一次动画的时长，避免动画期间的 didMove 被当成用户拖动。
+    private func suppressMoveDetection() {
+        moveSuppressedUntil = Date().addingTimeInterval(Motion.fast + 0.12)
     }
 }
 

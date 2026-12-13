@@ -25,6 +25,14 @@ final class FileWriter {
     private var expectedAudioFormats: [AudioTrackKind: (sampleRate: Double, channels: Int)] = [:]
     private var warnedFormatMismatch = Set<AudioTrackKind>()
     private var warnedAppendFailure = false
+    // 诊断计数：--writer-probe / --record-probe 输出，用来核对首帧丢在哪一步
+    private(set) var droppedNotReady = 0
+    private(set) var droppedBlank = 0
+    private(set) var appendedVideos = 0
+    private(set) var anchorPTS: CMTime?
+    private(set) var firstAppendedPTS: CMTime?
+    /// 开录后最多检查多少个首帧是否为空白帧（2 秒 @30fps）；命中后不再检查
+    private var leadingBlankFrames = 60
 
     private let fileURL: URL
     private var started = false
@@ -57,6 +65,10 @@ final class FileWriter {
             AVVideoExpectedSourceFrameRateKey: frameRate,
             // 屏幕内容大部分时间静止，长 GOP 显著提升画质；影响 seek 粒度，可接受
             AVVideoMaxKeyFrameIntervalKey: frameRate * 2,
+            // 关闭 B 帧重排序：编码器会为此吞掉开头约 2 帧，导致视频轨比音频轨
+            // 晚起 60–80ms。播放器靠 edit list 能补回来，但工作台重新插入轨道时
+            // 会暴露成音画不同步。屏幕录制本身不依赖 B 帧的压缩收益。
+            AVVideoAllowFrameReorderingKey: false,
         ]
         if codec == AVVideoCodecType.h264 {
             compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
@@ -128,14 +140,34 @@ final class FileWriter {
             }
             let buffer = self.ptsOffset == .zero ? sampleBuffer : FileWriter.retimed(sampleBuffer, by: self.ptsOffset)
             let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
+            // 先确认这一帧真的能写，再用它锚定会话。反过来的话，锚点帧一旦被
+            // 背压丢掉，视频轨就从下一帧才开始，而音频仍从锚点开始 → 音画错位。
+            guard self.videoInput.isReadyForMoreMediaData else {
+                self.droppedNotReady += 1
+                return // 过载丢帧，绝不阻塞采集
+            }
             if !self.started {
+                // SCK 开流瞬间会交付纯黑帧，拿它 startSession 会让视频第一帧就是黑的
+                // （播放器首帧、Finder/工作台缩略图全黑）。只在前若干帧做门控，
+                // 全部为黑时仍然照常开写，避免真实黑屏内容把时间轴无限推迟。
+                if self.leadingBlankFrames > 0 {
+                    self.leadingBlankFrames -= 1
+                    if FileWriter.isBlankFrame(buffer) {
+                        self.droppedBlank += 1
+                        Log.writer.debug("丢弃开流空白帧 pts=\(pts.seconds, privacy: .public)")
+                        return
+                    }
+                }
                 self.writer.startSession(atSourceTime: pts)
                 self.started = true
                 self.firstPTS = pts
+                self.anchorPTS = pts
+                Log.writer.notice("锚定首帧 pts=\(pts.seconds, privacy: .public)")
             }
-            guard self.videoInput.isReadyForMoreMediaData else { return } // 过载丢帧，绝不阻塞采集
             // SCK 交付的 CMSampleBuffer（内含 CVPixelBuffer）直通写入，零转换
             if self.videoInput.append(buffer) {
+                if self.firstAppendedPTS == nil { self.firstAppendedPTS = pts }
+                self.appendedVideos += 1
                 self.videoFrameCount += 1
                 self.lastInputVideoPTS = inputPTS
                 if self.lastPTS == nil || CMTimeCompare(pts, self.lastPTS!) > 0 { self.lastPTS = pts }
@@ -155,11 +187,10 @@ final class FileWriter {
             if self.needsResumeAdjust { return }
             let buffer = self.ptsOffset == .zero ? sampleBuffer : FileWriter.retimed(sampleBuffer, by: self.ptsOffset)
             let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-            if !self.started {
-                self.writer.startSession(atSourceTime: pts)
-                self.started = true
-                self.firstPTS = pts
-            } else if CMTimeCompare(pts, self.firstPTS!) < 0 {
+            // 视频轨负责定义时间轴起点：音频若抢先 startSession，视频第一帧之前的空档
+            // 会在播放器和缩略图里显示成「开头黑屏」。起点之前的音频样本直接丢弃（通常 ≤1 帧）。
+            guard self.started else { return }
+            if CMTimeCompare(pts, self.firstPTS!) < 0 {
                 return // 会话起点之前的样本丢弃（最多零点几秒）
             }
             // 格式与建轨时不符则丢弃（避免编码器报错；正常不应发生）
@@ -194,6 +225,31 @@ final class FileWriter {
         if CMTimeCompare(gap, frameDuration) > 0 {
             ptsOffset = CMTimeAdd(ptsOffset, CMTimeSubtract(gap, frameDuration))
         }
+    }
+
+    /// 稀疏采样判断整帧是否纯黑（开流空白帧特征）。找到一个亮点立即返回，
+    /// 只用于最前面几十帧，成本可忽略。
+    private static func isBlankFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+              CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let rowBytes = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        var y = 0
+        while y < height {
+            let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: UInt8.self)
+            var x = 0
+            while x < width {
+                let luma = 0.114 * Double(row[x * 4]) + 0.587 * Double(row[x * 4 + 1]) + 0.299 * Double(row[x * 4 + 2])
+                if luma >= 8 { return false }
+                x += 16
+            }
+            y += 16
+        }
+        return true
     }
 
     /// 把样本的时间戳整体前移 offset（拷贝样本、仅改时间，不动像素/音频数据）

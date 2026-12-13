@@ -26,8 +26,17 @@ enum CountdownCoordinator {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             remaining -= 1
         }
-        for window in windows {
-            Motion.fadeOutWindow(window, duration: Motion.fast)
+        // 必须等淡出真正结束再返回：调用方紧接着 arm writer，倒计时覆盖层
+        // （全屏 15% 黑 + 数字）若还在屏上，会作为「开头一帧黑」写进视频。
+        if !windows.isEmpty {
+            await withCheckedContinuation { continuation in
+                let group = DispatchGroup()
+                for window in windows {
+                    group.enter()
+                    Motion.fadeOutWindow(window, duration: Motion.fast) { group.leave() }
+                }
+                group.notify(queue: .main) { continuation.resume() }
+            }
         }
     }
 }

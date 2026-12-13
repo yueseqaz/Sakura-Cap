@@ -12,6 +12,8 @@
 ./clean.sh          # 清理 .build 与 build
 bash Scripts/verify_coordinates.sh         # 核心纯逻辑断言（import SakuraCapCore；CLT 无 XCTest，用零依赖脚本）
 bash Scripts/verify_inline_screenshot.sh # 截图标注：设置、工具对齐、选框/缩放/裁剪撤销、像素导出及两种界面生命周期回归
+bash Scripts/verify_recording_start.sh   # 录 6 秒并断言视频首帧不是空白黑帧（需屏幕录制授权，不进 CI）
+bash Scripts/verify_hud_centering.sh     # 录制 HUD 在准备/倒计时/录制/保存中 各状态下居中（CI 可跑）
 ./verify.sh [录像.mp4]                    # 用 ffprobe 校验输出文件的分辨率/码率/色彩标注
 ```
 
@@ -138,6 +140,7 @@ atos -o build/Sakura-Cap.app/Contents/MacOS/SakuraCap -arch arm64 -l <loadAddres
 15. **框选与焦点**：选区覆盖层必须 `NSApp.activate` 才能接收鼠标事件，但框选结束时若不归还激活态，系统会把应用自己的窗口（更新弹窗、菜单面板）顶到用户正在操作的页面前。`SelectionController.restoreFocusIfNeeded()` 在每次框选结束（含 Esc 取消）后 `NSApp.deactivate` + 必要时轻推原应用；后续真正需要用户注意的窗口（编辑器/结果窗）各自 `NSApp.activate`，互不冲突。
 16. **麦克风权限按需申请**：不要在启动或面板出现时 `requestAccess`（抢跑弹 TCC 框还会顶掉菜单）。只在两处申请：开录且勾选麦克风（`RecordingController.startMicrophoneAndGetFormat`，拒绝则本次无麦克风继续录）与用户主动打开麦克风开关。
 17. **长截图拼接匹配**：Retina 滚动落点几乎必为非整数像素，逐像素直接比对会把半像素位移误判成「没滚动」（2.4.x 自动手动全失败的根因）。现流程：60 列灰度 → 纵向 5-tap 均值模糊（洗亚像素差）→ 逐行打分取**截尾均值**（去最差 25% 行，抗固定顶栏/懒加载）→ 接受条件 `shift ≥ 3` 且 `score ≤ 10` 或 `score < score0/2`（score0 = shift 0 静止基线）。调试看 `log stream --predicate 'process == "SakuraCap"' --level debug` 的 `长截图匹配` 行。
+18. **开头一帧黑屏**：SCK 开流后交付的第一帧可能是纯黑（实测与预热时长无关，预热 3 秒后第一帧仍是 100% 黑），拿它 `startSession(atSourceTime:)` 会让播放器首帧和 Finder/工作台缩略图全黑。另一条路径是音轨若早于视频到达并抢先 `startSession`，视频轨前面会留出空档，同样表现为开头黑屏。现约定：**只有视频帧能锚定时间轴**（更早的音频样本丢弃），开录后前 60 帧做纯黑检测、命中就跳过（全是黑屏内容时照常开写，避免时间轴无限推迟），倒计时覆盖层必须等淡出动画结束再 arm。回归：`bash Scripts/verify_recording_start.sh`（用 `--record-probe` 探针直接量首帧亮度，需屏幕录制授权，不进 CI）。
 
 ## 本地化
 
