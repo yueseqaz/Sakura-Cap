@@ -7,8 +7,10 @@ import CoreVideo
 /// 单屏 / 全部屏幕并行 / 自定义区域（不跨屏）。
 ///
 /// 坐标与缩放约定（画质专项）：
-/// - sourceRect 与缓冲尺寸一律以「物理像素」表达；点→像素换算统一走
+/// - 输出缓冲尺寸一律以「物理像素」表达；点→像素换算统一走
 ///   DisplayPixelMetrics（CGDisplayMode.pixelWidth，唯一可靠的像素来源）
+/// - 区域录制把裁剪交给 SCK 的 sourceRect（点单位，屏本地左上原点），
+///   与 ScreenshotController 的区域截图同一套约定，不再整屏采集后逐帧裁剪
 /// - 每路流独立换算，多屏混合 DPI 互不影响
 /// - 输出分辨率 = 捕获分辨率，1:1 无中间缩放；宽高强制偶数（4:2:0 编码要求）
 @MainActor
@@ -79,24 +81,17 @@ enum StreamPlanner {
             }
         case .region:
             guard let region = settings.lastRegion else { throw RecordingError.noRegion }
-            guard let info = catalog.displays.first(where: { $0.id == region.displayID }),
+            guard catalog.displays.contains(where: { $0.id == region.displayID }),
                   let display = catalog.scDisplay(for: region.displayID) else {
                 throw RecordingError.displayMissing
             }
             let filter = SCContentFilter(display: display, excludingWindows: [])
-            // 用 CGDisplayMode 的真实「像素/点」比例换算选区；CGDisplayPixelsWide 与
-            // SCDisplay.width 在现代 macOS 上都返回逻辑点，做分母/分子相除恒为 1。
-            let (scaleX, scaleY) = DisplayPixelMetrics.scale(region.displayID)
-            let native = evenDimensions(Int((region.sckRect.width * scaleX).rounded()),
-                                        Int((region.sckRect.height * scaleY).rounded()))
-            let crop = CGRect(x: region.sckRect.minX * scaleX,
-                              y: region.sckRect.minY * scaleY,
-                              width: CGFloat(native.0),
-                              height: CGFloat(native.1))
-            // 区域：先采集整屏（原生像素）作裁剪源，再在 StreamSession 中裁剪到选区、
-            // 并按输出分辨率缩小。
+            // 区域：交给 SCK 在采集阶段用 sourceRect 裁出选区，避免「整屏采集 + 每帧裁剪」。
+            // 单位约定与 ScreenshotController 的区域截图一致：sourceRect 用点（屏本地、
+            // 左上原点），width/height 用区域原生像素；乘缩放反而会裁错区域。
+            // region.pixelWidth/Height 在选择时就按 CGDisplayMode 换算好了。
+            let native = evenDimensions(region.pixelWidth, region.pixelHeight)
             let (w, h) = outputSize(native, resolution: settings.outputResolution)
-            let (fullWidth, fullHeight) = evenDimensions(info.widthPx, info.heightPx)
             // sckRect 是该屏本地（左上原点）坐标，映射全局点击位置时补上显示器原点
             let displayOrigin = CGDisplayBounds(region.displayID).origin
             let regionBounds = CGRect(origin: CGPoint(x: displayOrigin.x + region.sckRect.minX,
@@ -104,12 +99,12 @@ enum StreamPlanner {
                                       size: region.sckRect.size)
             specs.append(StreamSpec(displayID: region.displayID,
                                     filter: filter,
-                                    config: baseConfig(settings: settings, width: fullWidth, height: fullHeight, source: .zero,
+                                    config: baseConfig(settings: settings, width: w, height: h, source: region.sckRect,
                                                        capturesAudio: settings.recordSystemAudio),
                                     fileURL: fileURL(in: directory, stamp: stamp, suffix: L(" - 区域")),
                                     pixelWidth: w,
                                     pixelHeight: h,
-                                    cropRect: crop,
+                                    cropRect: nil,
                                     capturesSystemAudio: settings.recordSystemAudio,
                                     displayName: "区域",
                                     captureBounds: regionBounds))

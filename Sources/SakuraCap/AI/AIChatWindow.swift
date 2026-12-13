@@ -6,6 +6,11 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private final class ImageBox {
+    let image: CGImage
+    init(_ image: CGImage) { self.image = image }
+}
+
 /// AI 聊天窗口的视图模型：当前会话 + 输入 + 附件 + 流式状态
 @MainActor
 final class AIChatViewModel: ObservableObject {
@@ -26,6 +31,13 @@ final class AIChatViewModel: ObservableObject {
     private var streamID: UUID?
     private let store: AIChatStore
     private let replyStream: ReplyStream
+    /// 附件图片解码缓存（按字节开销限流，避免长会话把内存吃满）
+    private let imageCache: NSCache<NSString, ImageBox> = {
+        let cache = NSCache<NSString, ImageBox>()
+        cache.countLimit = 32
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
 
     init(session: AIChatSession, store: AIChatStore? = nil,
          replyStream: @escaping ReplyStream = AIChatClient.stream) {
@@ -81,8 +93,13 @@ final class AIChatViewModel: ObservableObject {
         }
     }
 
+    /// 解码后的图片按文件名缓存：气泡 hover、列表重建都会走到这里，
+    /// 每次都 Data(contentsOf:) + 解码会让长会话明显发卡。
     func image(_ name: String) -> CGImage? {
-        store.loadImage(name)
+        if let cached = imageCache.object(forKey: name as NSString) { return cached.image }
+        guard let image = store.loadImage(name) else { return nil }
+        imageCache.setObject(ImageBox(image), forKey: name as NSString, cost: image.width * image.height * 4)
+        return image
     }
 
     func startNewSession() {
@@ -559,21 +576,67 @@ private struct MessageBubble: View {
     @StateObject private var bubble = MessageBubbleState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private struct BubbleImage: Identifiable {
+        let id: String
+        let image: CGImage
+        let size: CGSize
+    }
+
+    private struct ImageRow: Identifiable {
+        let id: String
+        let images: [BubbleImage]
+    }
+
+    /// 附件按 160×120 上限等比缩放到自身尺寸，再两两一行——不做固定宽度占位。
+    private var imageRows: [ImageRow] {
+        let maxWidth: CGFloat = 160, maxHeight: CGFloat = 120, spacing: CGFloat = 8
+        var items: [BubbleImage] = []
+        for name in message.imageFiles {
+            guard let image = model.image(name) else { continue }
+            let scale = min(maxWidth / CGFloat(image.width), maxHeight / CGFloat(image.height), 1)
+            let size = CGSize(width: (CGFloat(image.width) * scale).rounded(),
+                              height: (CGFloat(image.height) * scale).rounded())
+            items.append(BubbleImage(id: name, image: image, size: size))
+        }
+        var rows: [ImageRow] = []
+        var current: [BubbleImage] = []
+        var currentWidth: CGFloat = 0
+        for item in items {
+            let needed = currentWidth + (current.isEmpty ? 0 : spacing) + item.size.width
+            if !current.isEmpty, needed > 340 {
+                rows.append(ImageRow(id: current[0].id, images: current))
+                current = [item]
+                currentWidth = item.size.width
+            } else {
+                current.append(item)
+                currentWidth = needed
+            }
+        }
+        if !current.isEmpty { rows.append(ImageRow(id: current[0].id, images: current)) }
+        return rows
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.role == .user { Spacer(minLength: 32) }
             VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
                 if !message.imageFiles.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 160), alignment: .leading)], alignment: .leading, spacing: 8) {
-                        ForEach(message.imageFiles, id: \.self) { name in
-                            if let cg = model.image(name) {
-                                Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(maxWidth: 160, maxHeight: 120)
-                                    .background(SettingsAppearance.color(SettingsAppearance.control))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .onTapGesture { AIChatImageViewer.shared.show(cg) }
+                    // 按图片自身宽高比排布并整体贴到发送方一侧：网格方案会把宽度
+                    // 摊成固定列数，单张图会停在左半边，看起来还像 AI 发的。
+                    let alignment: HorizontalAlignment = message.role == .user ? .trailing : .leading
+                    VStack(alignment: alignment, spacing: 8) {
+                        ForEach(imageRows) { row in
+                            HStack(spacing: 8) {
+                                ForEach(row.images) { item in
+                                    Image(nsImage: NSImage(cgImage: item.image,
+                                                           size: NSSize(width: item.image.width, height: item.image.height)))
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(width: item.size.width, height: item.size.height)
+                                        .background(SettingsAppearance.color(SettingsAppearance.control))
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .onTapGesture { AIChatImageViewer.shared.show(item.image) }
+                                }
                             }
                         }
                     }
