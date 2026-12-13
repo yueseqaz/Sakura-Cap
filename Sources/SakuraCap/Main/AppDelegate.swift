@@ -35,7 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 调试入口：`-audiotest` 录 5 秒系统声音后自动停止并退出（结果写 /tmp/audiotest.log）
         if CommandLine.arguments.contains("-audiotest") {
-            AudioRecorderController.shared.start(.system)
+            AudioRecorderController.shared.prepare(.system)
+            AudioRecorderController.shared.start()
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 AudioRecorderController.shared.stop()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {

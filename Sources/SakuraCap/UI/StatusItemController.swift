@@ -165,6 +165,9 @@ final class StatusItemController: NSObject {
                 sourceItem.representedObject = source.rawValue
                 submenu.addItem(sourceItem)
             }
+        } else if audio.state == .ready {
+            submenu.addItem(makeItem(L("开始录音"), #selector(audioBegin)))
+            submenu.addItem(makeItem(L("取消"), #selector(audioCancel)))
         } else {
             let mmss = Self.mmss(audio.elapsed)
             submenu.addItem(makeItem(audio.state == .paused
@@ -179,8 +182,12 @@ final class StatusItemController: NSObject {
     @objc private func audioStart(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let source = AudioRecorderController.Source(rawValue: raw) else { return }
-        AudioRecorderController.shared.start(source)
+        // 进入「待开始」：真正开录由 HUD 上的开始按钮触发
+        AudioRecorderController.shared.prepare(source)
     }
+
+    @objc private func audioBegin() { AudioRecorderController.shared.start() }
+    @objc private func audioCancel() { AudioRecorderController.shared.cancel() }
 
     @objc private func menuImageStitch() { ImageStitchToolController.shared.show() }
     @objc private func menuColorSampler() { ColorPickerSession.shared.start() }
@@ -424,7 +431,7 @@ final class StatusItemController: NSObject {
                 } else {
                     startRainbowIcon()
                 }
-            } else if audioState == .paused {
+            } else if audioState == .paused || audioState == .ready {
                 button.image = baseIcon(tint: .systemOrange)
             } else {
                 button.image = baseIcon(tint: .systemYellow)

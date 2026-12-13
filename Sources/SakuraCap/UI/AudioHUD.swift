@@ -15,10 +15,14 @@ final class AudioHUDController {
     private var cancellables = Set<AnyCancellable>()
 
     func show(controller: AudioRecorderController) {
+        // 待开始时已经显示过；真正开录不要再拆一次窗口，否则会闪一下
+        guard panel == nil else { return }
         hide()
         let content = AudioHUDView()
         content.onPause = { [weak controller] in controller?.togglePause() }
         content.onStop = { [weak controller] in controller?.stop() }
+        content.onStart = { [weak controller] in controller?.start() }
+        content.onCancel = { [weak controller] in controller?.cancel() }
         content.apply(state: controller.state, elapsed: controller.elapsed)
 
         Publishers.CombineLatest(controller.$state, controller.$elapsed)
@@ -74,6 +78,9 @@ final class AudioHUDController {
 final class AudioHUDView: NSView {
     var onPause: (() -> Void)?
     var onStop: (() -> Void)?
+    var onStart: (() -> Void)?
+    var onCancel: (() -> Void)?
+    private var state: AudioRecorderController.State = .recording
 
     private let dot = NSView()
     private let timeField = NSTextField(labelWithString: "00:00")
@@ -143,8 +150,13 @@ final class AudioHUDView: NSView {
         addSubview(button)
     }
 
-    @objc private func pauseTapped() { onPause?() }
-    @objc private func stopTapped() { onStop?() }
+    @objc private func pauseTapped() {
+        state == .ready ? onStart?() : onPause?()
+    }
+
+    @objc private func stopTapped() {
+        state == .ready ? onCancel?() : onStop?()
+    }
 
     // MARK: 动画
 
@@ -200,8 +212,29 @@ final class AudioHUDView: NSView {
     // MARK: 状态
 
     func apply(state: AudioRecorderController.State, elapsed: TimeInterval) {
+        let previous = self.state
+        self.state = state
         let seconds = Int(elapsed)
         timeField.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
+
+        // 待开始：橙色静止点 + 播放键（开始）+ 叉号（取消）
+        if state == .ready {
+            guard previous != .ready else { return }
+            stopAnimations()
+            timeField.stringValue = L("待开始")
+            dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
+            bars.forEach { $0.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.9).cgColor }
+            let startTitle = L("开始录音")
+            pauseButton.image = LucideIcon.play.image(size: 12, accessibilityDescription: startTitle)
+            pauseButton.toolTip = startTitle
+            pauseButton.setAccessibilityLabel(startTitle)
+            let cancelTitle = L("取消")
+            stopButton.image = LucideIcon.x.image(size: 12, accessibilityDescription: cancelTitle)
+            stopButton.toolTip = cancelTitle
+            stopButton.setAccessibilityLabel(cancelTitle)
+            return
+        }
+
         if state == .paused, !paused {
             stopAnimations()
             let resumeTitle = L("继续录制")
@@ -212,6 +245,10 @@ final class AudioHUDView: NSView {
             bars.forEach { $0.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.9).cgColor }
         } else if state == .recording, paused {
             startPulse()
+            let stopTitle = L("停止录制")
+            stopButton.image = LucideIcon.square.image(size: 12, accessibilityDescription: stopTitle)
+            stopButton.toolTip = stopTitle
+            stopButton.setAccessibilityLabel(stopTitle)
             let pauseTitle = L("暂停录制")
             pauseButton.image = LucideIcon.pause.image(size: 12, accessibilityDescription: pauseTitle)
             pauseButton.toolTip = pauseTitle

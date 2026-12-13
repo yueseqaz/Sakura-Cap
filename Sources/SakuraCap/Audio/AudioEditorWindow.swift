@@ -21,9 +21,15 @@ final class AudioEditorPresenter {
 
 // MARK: - 页面
 
+private final class AudioEditorUIState: ObservableObject {
+    @Published var showsTranscript = false
+}
+
 struct AudioEditorView: View {
     @ObservedObject var model: WorkbenchViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var transcript = AudioTranscriptModel()
+    @StateObject private var ui = AudioEditorUIState()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,6 +69,9 @@ struct AudioEditorView: View {
         .frame(minWidth: 540, minHeight: 400)
         .task { await model.load() }
         .onDisappear { model.player.pause() }
+        .sheet(isPresented: $ui.showsTranscript) {
+            AudioTranscriptSheet(model: transcript)
+        }
     }
 
     private var timelineMinHeight: CGFloat {
@@ -97,6 +106,15 @@ struct AudioEditorView: View {
                 Text(status).font(SettingsAppearance.detailFont).foregroundStyle(.secondary).lineLimit(1)
                     .transition(.opacity)
             }
+            Button {
+                ui.showsTranscript = true
+                Task { await transcript.transcribe(url: model.sourceURL, duration: model.duration) }
+            } label: {
+                Label(L("转写"), lucideIcon: .scanText)
+            }
+            .buttonStyle(.bordered)
+            .disabled(transcript.isTranscribing || model.isExporting || model.duration <= 0)
+            .help(L("把录音转成文字"))
             Button(L("导出")) { model.exportTapped() }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.isExporting || model.duration <= 0)
@@ -242,5 +260,59 @@ struct AudioEditorView: View {
             Text("\(String(format: "%.1f", value))s").monospacedDigit()
                 .font(SettingsAppearance.detailFont).foregroundStyle(.secondary).frame(width: 32)
         }
+    }
+}
+
+// MARK: - 转写结果
+
+struct AudioTranscriptSheet: View {
+    @ObservedObject var model: AudioTranscriptModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(L("转写结果")).font(SettingsAppearance.titleFont)
+                Spacer()
+                if model.isTranscribing { ProgressView().controlSize(.small) }
+            }
+            Divider()
+            if model.isTranscribing {
+                ProgressView(value: model.progress)
+                    .progressViewStyle(.linear)
+                Text(L("正在转写…"))
+                    .font(SettingsAppearance.detailFont)
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+            } else if let error = model.error {
+                Text(error)
+                    .font(SettingsAppearance.bodyFont)
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.error))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.text.isEmpty {
+                Text(L("没有可转写的内容。"))
+                    .font(SettingsAppearance.bodyFont)
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+            } else {
+                ScrollView {
+                    Text(model.text)
+                        .font(SettingsAppearance.bodyFont)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Button(L("复制")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(model.text, forType: .string)
+                }
+                .disabled(model.text.isEmpty)
+                Spacer()
+                Button(L("关闭")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 460, minHeight: 340)
     }
 }

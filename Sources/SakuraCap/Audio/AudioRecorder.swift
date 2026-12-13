@@ -185,7 +185,7 @@ private final class SystemAudioSink: NSObject, SCStreamOutput {
 final class AudioRecorderController: NSObject, ObservableObject {
     static let shared = AudioRecorderController()
 
-    enum State: Equatable { case idle, recording, paused }
+    enum State: Equatable { case idle, ready, recording, paused }
     enum Source: String, CaseIterable, Identifiable {
         case system, microphone, both
         var id: String { rawValue }
@@ -214,7 +214,8 @@ final class AudioRecorderController: NSObject, ObservableObject {
     private var accumulated: TimeInterval = 0
     private var segmentStart: Date?
 
-    var isBusy: Bool { state != .idle }
+    /// 只有真正在录（或暂停）才算忙；「待开始」随时可以取消，不弹退出确认。
+    var isBusy: Bool { state == .recording || state == .paused }
 
     // MARK: 权限
 
@@ -231,7 +232,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
             case .notDetermined:
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                     Task { @MainActor in
-                        if granted { self?.start(source) }
+                        if granted { self?.prepare(source) }
                     }
                 }
                 return false
@@ -246,8 +247,27 @@ final class AudioRecorderController: NSObject, ObservableObject {
 
     // MARK: 控制
 
-    func toggle(_ source: Source) {
-        state == .idle ? start(source) : stop()
+    /// 菜单/快捷键入口：先进入「待开始」，由 HUD 上的开始按钮真正开录。
+    func prepare(_ source: Source) {
+        guard state == .idle else { return }
+        guard permissionsSatisfied(source) else { return }
+        self.source = source
+        state = .ready
+        AudioHUDController.shared.show(controller: self)
+    }
+
+    /// HUD「开始」：从待开始进入正式录音。
+    func start() {
+        guard state == .ready else { return }
+        guard let directory = OutputDirectoryPicker.ensureDirectory() else { return }
+        Task { await beginRecording(source: source, directory: directory) }
+    }
+
+    /// HUD「取消」：待开始阶段直接退回空闲。
+    func cancel() {
+        guard state == .ready else { return }
+        state = .idle
+        AudioHUDController.shared.hide()
     }
 
     func togglePause() {
@@ -261,20 +281,13 @@ final class AudioRecorderController: NSObject, ObservableObject {
             state = .recording
             segmentStart = Date()
             writer?.resume()
-        case .idle:
+        case .idle, .ready:
             break
         }
     }
 
-    func start(_ source: Source) {
-        guard state == .idle else { return }
-        guard permissionsSatisfied(source) else { return }
-        guard let directory = OutputDirectoryPicker.ensureDirectory() else { return }
-        Task { await beginRecording(source: source, directory: directory) }
-    }
-
     private func beginRecording(source: Source, directory: URL) async {
-        guard state == .idle else { return }
+        guard state == .ready else { return }
         self.source = source
         do {
             var tracks: [AudioTrackSetup] = []
@@ -319,7 +332,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
     }
 
     func stop() {
-        guard state != .idle else { return }
+        guard state == .recording || state == .paused else { return }
         let duration = elapsed
         let wasPaused = state == .paused
         state = .idle

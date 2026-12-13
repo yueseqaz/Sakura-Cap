@@ -951,6 +951,11 @@
 "已生成 %d 条字幕，播放预览可见，可导出 SRT。" = "Generated %d caption lines. Visible in the preview; export as SRT.";
 "转写完成，但没有识别到语音。" = "Transcription finished, but no speech was detected.";
 "转写失败：%@" = "Transcription failed: %@";
+"转写结果" = "Transcript";
+"没有可转写的内容。" = "Nothing to transcribe.";
+"把录音转成文字" = "Turn this recording into text";
+"待开始" = "Ready";
+"开始录音" = "Start Recording";
 "未获得「语音识别」权限，请在系统设置 → 隐私与安全性中允许。" = "Speech Recognition permission is required. Allow it in System Settings → Privacy & Security.";
 "当前语言不支持语音识别。" = "Speech recognition is not available for this language.";
 "SRT" = "SRT";
