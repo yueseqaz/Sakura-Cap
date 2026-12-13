@@ -33,6 +33,7 @@ enum ChatAppearanceChecks {
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
             await verifyDocumentWindows()
+            await verifyKeyDisplayWindowTeardown()
             await verifySurfaces()
             await verifyFullscreen()
             await verifyStreamingFollow()
@@ -96,6 +97,65 @@ enum ChatAppearanceChecks {
         for window in documents { window.orderOut(nil) }
         editor.close()
         withExtendedLifetime(status) {}
+    }
+
+    private final class CloseLog: NSObject, NSWindowDelegate {
+        var titles: [String] = []
+
+        func windowWillClose(_ notification: Notification) {
+            if let window = notification.object as? NSWindow { titles.append(window.title) }
+        }
+    }
+
+    private static func verifyKeyDisplayWindowTeardown() async {
+        let closed = CloseLog()
+        let prefix = "Key display teardown \(UUID())"
+        let hidden = prefix + " hidden"
+        let first = prefix + " first"
+        let next = prefix + " next"
+
+        func makeWindow(_ title: String) -> KeyDisplayWindow {
+            let window = KeyDisplayWindow(size: NSSize(width: 120, height: 48))
+            window.title = title
+            window.delegate = closed
+            window.update(label: "⌘K")
+            check(!window.isReleasedWhenClosed, "The Swift-owned key window must not auto-release during close")
+            return window
+        }
+
+        autoreleasepool {
+            Motion.fadeOutWindow(makeWindow(hidden), duration: 0.12, close: true)
+        }
+        check(closed.titles == [hidden], "The hidden overlay closes synchronously")
+
+        let nextWindow = autoreleasepool {
+            let firstWindow = makeWindow(first)
+            firstWindow.alphaValue = 1
+            firstWindow.orderFrontRegardless()
+            check(firstWindow.isVisible, "The key window must exercise visible teardown")
+            Motion.fadeOutWindow(firstWindow, duration: 0.12, close: true)
+            if !Motion.reduceMotion {
+                check(closed.titles == [hidden], "Animated close must wait for the fade")
+            }
+            let nextWindow = makeWindow(next)
+            Motion.fadeInWindow(nextWindow, duration: 0.10)
+            return nextWindow
+        }
+
+        for _ in 0..<100 {
+            if closed.titles.contains(first) { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        check(closed.titles == [hidden, first], "The old key window must close exactly once")
+        check(nextWindow.isVisible, "The old fade must not hide a new key window")
+        Motion.fadeOutWindow(nextWindow, duration: 0.12, close: true)
+        for _ in 0..<100 {
+            if closed.titles.contains(next) { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(closed.titles == [hidden, first, next], "Both visible key windows must close exactly once")
+        check(!NSApp.windows.contains { $0.isVisible && $0.title.hasPrefix(prefix) }, "No key window may remain visible after teardown")
     }
 
     private static func pixel(_ view: NSView) -> NSColor {

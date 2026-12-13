@@ -146,6 +146,8 @@ final class KeyDisplayWindow: NSWindow {
         displayView = KeyDisplayView(frame: NSRect(origin: .zero, size: size))
         super.init(contentRect: NSRect(origin: .zero, size: size),
                    styleMask: .borderless, backing: .buffered, defer: false)
+        // 淡出回调在 close() 后仍使用窗口，生命周期由 Swift 管理。
+        isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
         level = .screenSaver + 1
