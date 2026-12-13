@@ -5,6 +5,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import VideoToolbox
 
 /// 录制探针：不经 UI，直接用真实采集管线录 N 秒，再逐帧量输出文件的亮度。
 /// 用法：SakuraCap --record-probe <输出目录> <录制秒数> [预热秒数]
