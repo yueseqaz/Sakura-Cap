@@ -58,6 +58,8 @@ final class AppSettings: ObservableObject {
         static let dndOff = "dndOffShortcut"
         static let autoTrim = "autoTrimAfterRecording"
         static let screenshotAnnotationMode = "screenshotAnnotationMode"
+        static let screenshotMCPEnabled = "screenshotMCPEnabled"
+        static let screenshotMCPPreviews = "screenshotMCPPreviews"
         static let countdown = "countdownEnabled"
         static let codec = "videoCodec"
         static let quality = "videoQuality"
@@ -115,6 +117,8 @@ final class AppSettings: ObservableObject {
     @Published var screenshotAnnotationMode: ScreenshotAnnotationMode = .window {
         didSet { d.set(screenshotAnnotationMode.rawValue, forKey: Keys.screenshotAnnotationMode) }
     }
+    @Published var screenshotMCPEnabled = false { didSet { d.set(screenshotMCPEnabled, forKey: Keys.screenshotMCPEnabled) } }
+    @Published var screenshotMCPPreviews = false { didSet { d.set(screenshotMCPPreviews, forKey: Keys.screenshotMCPPreviews) } }
     @Published var outputDirectory: URL? { didSet { d.set(outputDirectory?.path, forKey: Keys.outputDir) } }
     @Published var captureMode: CaptureMode = .display { didSet { d.set(captureMode.rawValue, forKey: Keys.mode) } }
     @Published var selectedDisplayID: UInt32 = 0 { didSet { d.set(Int(selectedDisplayID), forKey: Keys.displayID) } }
@@ -240,6 +244,8 @@ final class AppSettings: ObservableObject {
         Self.migrateTTSSettings(in: defaults)
         if let raw = d.string(forKey: Keys.screenshotAnnotationMode),
            let mode = ScreenshotAnnotationMode(rawValue: raw) { screenshotAnnotationMode = mode }
+        screenshotMCPEnabled = d.bool(forKey: Keys.screenshotMCPEnabled)
+        screenshotMCPPreviews = d.bool(forKey: Keys.screenshotMCPPreviews)
         outputDirectory = d.string(forKey: Keys.outputDir).map { URL(fileURLWithPath: $0) }
         if let raw = d.string(forKey: Keys.mode), let mode = CaptureMode(rawValue: raw) { captureMode = mode }
         selectedDisplayID = UInt32(d.integer(forKey: Keys.displayID))

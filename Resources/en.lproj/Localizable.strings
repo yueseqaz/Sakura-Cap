@@ -388,6 +388,7 @@
 "裁剪区间太短" = "The selected range is too short";
 "无法读取视频时长" = "Could not read the video duration";
 "无法创建导出任务" = "Could not create the export task";
+"无法混合导出音轨" = "Could not mix the export audio tracks";
 "选择要裁剪的视频" = "Choose a video to trim";
 "裁剪" = "trimmed";
 " - 区域" = " - Region";
@@ -870,6 +871,12 @@
 /* In-place screenshot annotation */
 "截图标注" = "Screenshot Annotation";
 "截图标注方式" = "Annotation Mode";
+"外部截图工具" = "External MCP Tools";
+"启用截图 MCP" = "Enable Screenshot MCP";
+"启用外部 MCP 工具" = "Enable External MCP Tools";
+"允许返回截图预览" = "Allow Screenshot Previews";
+"所选显示器已断开" = "The selected display was disconnected";
+"启用后，同一用户的本机工具可以截图、录屏和剪辑。录屏默认关闭系统声音和麦克风，工具可以在请求中开启。允许预览时，外部工具可能将截图缩略图发送给模型。" = "Local tools running as your user can take screenshots, record the screen, and edit videos. System audio and the microphone are off by default and can be enabled by a tool request. If previews are enabled, external tools may send screenshot thumbnails to their model.";
 "独立窗口" = "Separate Window";
 "原地标注" = "In Place";
 "独立窗口保留现有流程；原地标注会先冻结屏幕，框选范围后再在冻结画面上标注、复制或保存；双击或 ⌘A 可选中整屏。" = "Separate Window keeps the existing workflow. In Place freezes the screen first, then you frame a region and annotate, copy, or save right on the frozen screen; double-click or ⌘A selects the whole screen.";

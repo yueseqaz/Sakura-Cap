@@ -193,7 +193,7 @@ final class ScreenshotController {
     }
 
     @available(macOS 14.0, *)
-    private func captureImage(windowFilter filter: SCContentFilter) async throws -> CGImage {
+    func captureImage(windowFilter filter: SCContentFilter) async throws -> CGImage {
         let scale = CGFloat(filter.pointPixelScale)
         let width = Int((filter.contentRect.width * scale).rounded())
         let height = Int((filter.contentRect.height * scale).rounded())

@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hud: RecordingHUDController?
     private var fpsOverlay: FPSOverlay?
     private var cancellables = Set<AnyCancellable>()
+    private let screenshotMCP = ScreenshotMCPListener()
 
     func applicationDidFinishLaunching(_ notification: Notification) {        // 单实例：已有实例则激活它并退出
         let bundleID = Bundle.main.bundleIdentifier ?? "com.sakura.sakuracap"
@@ -23,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let controller = RecordingController()
         self.controller = controller
+        screenshotMCP.attach(recordingController: controller)
         let statusItem = StatusItemController(controller: controller)
         self.statusItem = statusItem
         // 录制悬浮控制条（自己订阅 controller 状态，此处仅保留引用）
@@ -97,6 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppSettings.shared.$hotKeys
             .dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.applyHotKeys() }.store(in: &cancellables)
+
+        if #available(macOS 14.0, *) {
+            screenshotMCP.setEnabled(AppSettings.shared.screenshotMCPEnabled)
+            AppSettings.shared.$screenshotMCPEnabled
+                .dropFirst().receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.screenshotMCP.setEnabled($0) }.store(in: &cancellables)
+        }
 
         // 退出前尽力收尾（写入 moov，避免文件不可播放）
         NotificationCenter.default.addObserver(
