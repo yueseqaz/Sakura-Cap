@@ -13,6 +13,26 @@ enum OCR {
         case failed(Error)
     }
 
+    struct Line: Codable {
+        let text: String
+        /// Normalized image coordinates with a top-left origin.
+        let bounds: CGRect
+    }
+
+    enum LinesOutcome {
+        case lines([Line])
+        case failed(Error)
+
+        var plainText: Outcome {
+            switch self {
+            case .lines(let lines):
+                return lines.isEmpty ? .empty : .text(lines.map(\.text).joined(separator: "\n"))
+            case .failed(let error):
+                return .failed(error)
+            }
+        }
+    }
+
     private enum Backend: String {
         case automatic, cpu
 
@@ -42,6 +62,10 @@ enum OCR {
     }
 
     static func recognize(_ image: CGImage) async -> Outcome {
+        await recognizeLines(image).plainText
+    }
+
+    static func recognizeLines(_ image: CGImage) async -> LinesOutcome {
         await Task.detached(priority: .userInitiated) {
             OCRWorker.recognize(image)
         }.value
@@ -50,12 +74,12 @@ enum OCR {
     // Only the short-lived worker may initialize Vision's text runtime. Selecting
     // CPU compute stages does not prevent TextRecognition from using E5RT inside
     // the same process (confirmed by CPU + automatic failures in system logs).
-    static func recognizeInWorker(_ image: CGImage) -> Outcome {
+    static func recognizeInWorker(_ image: CGImage) -> LinesOutcome {
         let prepared = preparedImage(image)
         let preferred = Backend.preferred
         do {
             let text = try readText(from: prepared, backend: preferred)
-            return text.isEmpty ? .empty : .text(text)
+            return .lines(text)
         } catch {
             Log.app.error("OCR \(preferred.rawValue, privacy: .public) 失败: \(describe(error), privacy: .public) image=\(image.width)x\(image.height, privacy: .public)")
         }
@@ -64,7 +88,7 @@ enum OCR {
         do {
             let text = try readText(from: prepared, backend: fallback)
             Log.app.notice("OCR \(fallback.rawValue, privacy: .public) 重试成功")
-            return text.isEmpty ? .empty : .text(text)
+            return .lines(text)
         } catch {
             Log.app.error("OCR \(fallback.rawValue, privacy: .public) 重试失败: \(describe(error), privacy: .public)")
         }
@@ -73,18 +97,22 @@ enum OCR {
         do {
             let text = try readText(from: prepared, backend: .cpu, revision: VNRecognizeTextRequestRevision2)
             Log.app.notice("OCR revision 2 CPU 重试成功")
-            return text.isEmpty ? .empty : .text(text)
+            return .lines(text)
         } catch {
             Log.app.error("OCR revision 2 CPU 重试失败: \(describe(error), privacy: .public)")
             return .failed(error)
         }
     }
 
-    private static func readText(from image: CGImage, backend: Backend, revision: Int? = nil) throws -> String {
+    private static func readText(from image: CGImage, backend: Backend, revision: Int? = nil) throws -> [Line] {
         let request = try makeRequest(backend: backend, revision: revision)
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        return lines.joined(separator: "\n")
+        return (request.results ?? []).compactMap { observation in
+            guard let text = observation.topCandidates(1).first?.string, !text.isEmpty else { return nil }
+            let rect = observation.boundingBox
+            return Line(text: text, bounds: CGRect(x: rect.minX, y: 1 - rect.maxY,
+                                                  width: rect.width, height: rect.height))
+        }
     }
 
     private static func describe(_ error: Error) -> String {
@@ -109,7 +137,7 @@ enum OCR {
         do {
             switch OCRWorker.recognize(image) {
             case .failed(let error): throw error
-            case .text, .empty: Log.app.debug("OCR 预热完成")
+            case .lines: Log.app.debug("OCR 预热完成")
             }
         } catch {
             Log.app.error("OCR 预热失败: \(describe(error), privacy: .public)")

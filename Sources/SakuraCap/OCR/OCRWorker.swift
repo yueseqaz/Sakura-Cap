@@ -8,15 +8,14 @@ enum OCRWorker {
     static let argument = "--sakura-ocr-worker"
 
     private struct Reply: Codable {
-        var text: String?
+        var lines: [OCR.Line]?
         var domain: String?
         var code: Int?
         var message: String?
 
-        init(_ outcome: OCR.Outcome) {
+        init(_ outcome: OCR.LinesOutcome) {
             switch outcome {
-            case .text(let value): text = value
-            case .empty: text = ""
+            case .lines(let value): lines = value
             case .failed(let error):
                 let ns = error as NSError
                 domain = ns.domain
@@ -25,8 +24,8 @@ enum OCRWorker {
             }
         }
 
-        var outcome: OCR.Outcome {
-            if let text { return text.isEmpty ? .empty : .text(text) }
+        var outcome: OCR.LinesOutcome {
+            if let lines { return .lines(lines) }
             return .failed(NSError(domain: domain ?? "SakuraCap.OCRWorker", code: code ?? 1,
                                    userInfo: [NSLocalizedDescriptionKey: message ?? "Invalid OCR worker response"]))
         }
@@ -39,7 +38,7 @@ enum OCRWorker {
         guard args.count == 4 else { return true }
         let input = URL(fileURLWithPath: args[2])
         let output = URL(fileURLWithPath: args[3])
-        let outcome: OCR.Outcome
+        let outcome: OCR.LinesOutcome
         if let source = CGImageSourceCreateWithURL(input as CFURL, nil),
            let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
             outcome = OCR.recognizeInWorker(image)
@@ -54,7 +53,7 @@ enum OCRWorker {
         return true
     }
 
-    static func recognize(_ image: CGImage) -> OCR.Outcome {
+    static func recognize(_ image: CGImage) -> OCR.LinesOutcome {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sakura-ocr-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -68,7 +67,7 @@ enum OCRWorker {
             CGImageDestinationAddImage(destination, image, nil)
             guard CGImageDestinationFinalize(destination) else { throw failure(3, "Cannot write OCR input") }
 
-            var last: OCR.Outcome = .failed(failure(1, "OCR worker did not start"))
+            var last: OCR.LinesOutcome = .failed(failure(1, "OCR worker did not start"))
             // A crash or E5RT initialization failure gets a genuinely fresh
             // runtime, rather than another request in the poisoned process.
             for attempt in 1...2 {
@@ -90,7 +89,7 @@ enum OCRWorker {
         }
     }
 
-    private static func launch(input: URL, output: URL) throws -> OCR.Outcome {
+    private static func launch(input: URL, output: URL) throws -> OCR.LinesOutcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         process.arguments = [argument, input.path, output.path]
