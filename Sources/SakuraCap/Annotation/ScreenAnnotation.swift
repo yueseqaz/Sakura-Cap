@@ -377,11 +377,10 @@ final class ScreenAnnotationController: NSObject {
     }
 
     @objc private func fontSizeChanged(_ sender: NSSlider) {
-        let target = CGFloat(sender.doubleValue)
-        // 吸附到与工具栏字号一致的档位（同独立编辑器参数条）
-        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
-        fontSizeValue?.stringValue = "\(Int(snapped.rounded()))"
-        canvases.forEach { $0.applyTextFontSize(snapped) }
+        // 连续字号，不吸附档位（同独立编辑器参数条）
+        let value = CGFloat(sender.doubleValue.rounded())
+        fontSizeValue?.stringValue = "\(Int(value))"
+        canvases.forEach { $0.applyTextFontSize(value) }
     }
 
     @objc private func mosaicChanged(_ sender: NSSegmentedControl) {

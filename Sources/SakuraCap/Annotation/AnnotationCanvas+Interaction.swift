@@ -203,10 +203,24 @@ extension AnnotationCanvas {
         let value = min(112, max(8, size))
         textFontSize = value
         if let index = selectedIndex, annotations.indices.contains(index), annotations[index].tool == .text {
-            pushUndo()
+            // 拖动滑块会连续触发：按时间窗合并成一次撤销，否则 ⌘Z 要按几十次
+            if Date().timeIntervalSince(lastTextSizeEdit) > 0.6 { pushUndo() }
+            lastTextSizeEdit = Date()
             annotations[index].fontSize = value
             needsDisplay = true
             onChange?()
+        } else {
+            lastTextSizeEdit = .distantPast
+        }
+        // 正在输入文字时同步更新输入框字号，拖动即可预览
+        if let field = activeField {
+            field.frame = editingFrame(for: field.stringValue)
+            let scale = max(displayScale, 0.01)
+            let widthInImage = max(1, field.bounds.width / scale)
+            let metrics = textMetrics(for: field.stringValue.isEmpty ? " " : field.stringValue,
+                                      lineWidth: textFontSize / 7, textWidth: widthInImage)
+            field.font = NSFont.systemFont(ofSize: metrics.fontSize * scale, weight: .bold)
+            needsDisplay = true
         }
     }
 

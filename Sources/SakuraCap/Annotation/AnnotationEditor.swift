@@ -529,7 +529,9 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         let showMosaic = !showWatermark && propertyTool == .mosaic
         let showText = !showWatermark && (canvas.tool == .text || canvas.selectedAnnotation?.tool == .text)
         let showShape = !showWatermark && (propertyTool == .rectangle || propertyTool == .ellipse)
-        let showWidth = !showWatermark && !showMosaic && !showText
+        // 填充态没有描边，粗细滑块在这种情况下没有意义，直接隐藏而不是留一个失效的控件
+        let shapeFilledNow = showShape && (canvas.selectedAnnotation?.isFilled ?? canvas.shapeFilled)
+        let showWidth = !showWatermark && !showMosaic && !showText && !shapeFilledNow
             && (propertyTool == .pen || propertyTool == .arrow
                 || propertyTool == .rectangle || propertyTool == .ellipse)
         shapeFillSegment.isHidden = !showShape
@@ -542,7 +544,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         mosaicStrengthLabel.isHidden = !showMosaic
         mosaicStrengthSlider.isHidden = !showMosaic
         mosaicStrengthValue.isHidden = !showMosaic
-        // 马赛克不需要线宽；粗细只对画笔/箭头/矩形/椭圆这些描边功能出现
+        // 马赛克与填充图形不需要线宽；粗细只对画笔/箭头/未填充的矩形/椭圆出现
         widthLabel.isHidden = !showWidth
         widthSlider.isHidden = !showWidth
         widthValue.isHidden = !showWidth
@@ -637,11 +639,10 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         canvas.applyLineWidth(value)
     }
     @objc private func fontSizeChanged(_ sender: NSSlider) {
-        let target = CGFloat(sender.doubleValue)
-        // 吸附到与工具栏字号一致的档位
-        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
-        fontSizeValue.stringValue = "\(Int(snapped.rounded()))"
-        canvas.applyTextFontSize(snapped)
+        // 不再吸附到固定档位：拖动即为连续字号，避免手感发涩
+        let value = CGFloat(sender.doubleValue.rounded())
+        fontSizeValue.stringValue = "\(Int(value))"
+        canvas.applyTextFontSize(value)
     }
     @objc private func deleteTapped() { canvas.deleteSelected(); refresh() }
     @objc private func clearTapped() { canvas.clearAll(); refresh() }

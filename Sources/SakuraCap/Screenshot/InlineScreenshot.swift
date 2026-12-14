@@ -603,11 +603,10 @@ final class InlineScreenshotController: NSObject {
     }
     @objc private func widthChanged(_ sender: NSSlider) { activeView?.canvas.applyLineWidth(CGFloat(sender.doubleValue)) }
     @objc private func fontSizeChanged(_ sender: NSSlider) {
-        let target = CGFloat(sender.doubleValue)
-        // 吸附到与工具栏字号一致的档位（同独立编辑器参数条）
-        let snapped = AnnotationCanvas.textFontSizes.min(by: { abs($0 - target) < abs($1 - target) }) ?? target
-        fontSizeValue?.stringValue = "\(Int(snapped.rounded()))"
-        activeView?.canvas.applyTextFontSize(snapped)
+        // 连续字号，不吸附档位（同独立编辑器参数条）
+        let value = CGFloat(sender.doubleValue.rounded())
+        fontSizeValue?.stringValue = "\(Int(value))"
+        activeView?.canvas.applyTextFontSize(value)
     }
     @objc private func mosaicChanged(_ sender: NSSlider) { activeView?.canvas.applyMosaicStrength(CGFloat(sender.doubleValue)) }
     @objc private func mosaicStyleChanged(_ sender: NSSegmentedControl) {

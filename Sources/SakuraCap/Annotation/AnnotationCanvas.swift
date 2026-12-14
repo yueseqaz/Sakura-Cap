@@ -34,6 +34,8 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     var lineWidth: CGFloat = 4
     var shapeFilled: Bool = false
     var textFontSize: CGFloat = 28
+    /// 字号滑块的撤销合并窗口：一次拖动只记一条撤销
+    var lastTextSizeEdit: Date = .distantPast
     var measurementScale: CGFloat = 1
     var allowCrop = true
     var allowsImageNavigation = true
