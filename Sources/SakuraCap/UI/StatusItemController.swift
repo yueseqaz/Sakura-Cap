@@ -10,12 +10,13 @@ import UniformTypeIdentifiers
 /// 状态栏交互：点击弹出菜单（开始录制 / 设置 / 退出）；
 /// 「开始录制」进入可视化选择层（点屏/点窗口/框区域）；录制中图标切换并显示计时。
 @MainActor
-final class StatusItemController: NSObject {
+final class StatusItemController: NSObject, NSMenuDelegate {
     private static weak var sharedController: StatusItemController?
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let controller: RecordingController
     private var viewModel: PanelViewModel!
     private var settingsWindow: NSWindow?
+    private let statusMenu = NSMenu()
     private var cancellables = Set<AnyCancellable>()
 
     /// The 17-point aperture fits the 22-point menu bar slot in every recording state.
@@ -35,10 +36,9 @@ final class StatusItemController: NSObject {
             button.image = baseIcon(tint: .systemYellow)
             button.imageScaling = .scaleProportionallyDown
             button.imagePosition = .imageOnly
-            button.target = self
-            button.action = #selector(statusClicked)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        statusMenu.delegate = self
+        item.menu = statusMenu
 
         controller.$state
             .receive(on: DispatchQueue.main)
@@ -60,15 +60,14 @@ final class StatusItemController: NSObject {
 
     // MARK: - 菜单
 
-    @objc private func statusClicked() {
-        guard let button = item.button else { return }
-        item.menu = buildMenu()
-        button.performClick(nil) // 同步弹出菜单
-        item.menu = nil
+    /// 菜单对象只挂一次，打开时重建内容：避免每次点击都挂载/摘除菜单，
+    /// 那会让状态栏按钮重绘两次，看起来像一下闪烁。
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        populate(menu)
     }
 
-    private func buildMenu() -> NSMenu {
-        let menu = NSMenu()
+    private func populate(_ menu: NSMenu) {
         if controller.state == .ready {
             menu.addItem(makeItem(L("开始录制"), #selector(menuToggle)))
             menu.addItem(makeItem(L("取消"), #selector(menuCancelArmed)))
@@ -151,7 +150,6 @@ final class StatusItemController: NSObject {
         menu.addItem(WindowPresentation.windowsMenuItem())
         menu.addItem(makeItem(L("设置…"), #selector(menuSettings)))
         menu.addItem(makeItem(L("退出"), #selector(menuQuit)))
-        return menu
     }
 
     /// 「录音」菜单项：空闲时给三种声源；录音中给 暂停/停止

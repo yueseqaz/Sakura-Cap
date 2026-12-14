@@ -14,8 +14,20 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.categoryID, actions: [reveal], intentIdentifiers: []),
         ])
-        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
-            Log.app.info("通知授权: \(granted), error: \(error?.localizedDescription ?? "-")")
+        // 授权改为首次真正要发通知时再申请：启动时不打扰，也避免每次启动都弹框。
+    }
+
+    /// 按需申请通知权限后再投递：未决定时弹一次系统授权，已拒绝则静默跳过。
+    private func deliver(_ content: UNMutableNotificationContent) {
+        Task {
+            let settings = await center.notificationSettings()
+            var allowed = settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional
+            if settings.authorizationStatus == .notDetermined {
+                allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            }
+            guard allowed else { return }
+            try? await deliver(content)
         }
     }
 
@@ -28,7 +40,7 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = Self.categoryID
         content.userInfo = ["path": url.path]
         content.sound = .default
-        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(content)
     }
 
     func postSavedImage(url: URL) {
@@ -38,7 +50,7 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = Self.categoryID
         content.userInfo = ["path": url.path]
         content.sound = .default
-        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(content)
     }
 
     func postCopiedText(count: Int) {
@@ -46,7 +58,7 @@ final class CompletionNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.title = L("文字已复制")
         content.body = String(format: L("识别到 %d 个字符，已复制到剪贴板。"), count)
         content.sound = .default
-        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(content)
     }
 
     static func format(_ interval: TimeInterval) -> String {
