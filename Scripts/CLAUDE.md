@@ -28,6 +28,8 @@ members:
   verify_ocr.sh: 编译并运行文字识别回归。
   verify_ocr.swift: 文字识别结果与失败路径断言。
   verify_recording_start.sh: 录制首帧黑屏回归（需屏幕录制授权，不进 CI）。
+  verify_scrolling.sh: 编译并运行长截图拼接回归。
+  verify_scrolling.swift: 合成页面的长截图匹配与拼接断言。
   verify_tools.sh: 编译并运行中英日文图像转换与取色回归。
   verify_tools.swift: 图像编码、预估体积、队列撤销、导出状态与取色断言。
   verify_update_package.swift: 安装包选择、解包与更新校验断言。

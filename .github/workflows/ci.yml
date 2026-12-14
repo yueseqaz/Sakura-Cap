@@ -40,6 +40,9 @@ jobs:
       - name: Coordinate and core assertions
         run: bash Scripts/verify_coordinates.sh
 
+      - name: Scrolling stitch regressions
+        run: bash Scripts/verify_scrolling.sh
+
       - name: Window levels, pinning, recovery and alert regressions
         run: bash Scripts/verify_window_presentation.sh
 

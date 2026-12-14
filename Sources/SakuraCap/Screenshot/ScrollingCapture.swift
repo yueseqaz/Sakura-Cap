@@ -1,8 +1,8 @@
 import AppKit
 import ScreenCaptureKit
 
-/// 长截图（滚动截屏）：框选一个区域后，边滚动边连续采样，按重叠自动纵向拼接成一张长图。
-/// 说明：这是"滚动 + 拼接"的初版，遇到固定顶栏/悬浮元素可能拼不完美。
+/// 长截图（滚动截屏）：框选区域后边滚动边采样，由 ScrollingStitcher 做位移确认与条带拼接。
+/// 固定页眉/页脚、静态侧栏由多帧投票识别；自动滚动是"小步 → 等停稳 → 提交"的闭环。
 @MainActor
 final class ScrollingCapture {
     static let shared = ScrollingCapture()
@@ -18,10 +18,8 @@ final class ScrollingCapture {
     private var config: SCStreamConfiguration?
     private var pixelScale: (x: CGFloat, y: CGFloat) = (2, 2)
     private var lastPreviewTime: Date = .distantPast
-    private var segments: [(image: CGImage, rect: CGRect)] = []
-    private var stitchedHeight = 0
-    private var stitchedWidth = 0
-    private var lastGray: [UInt8] = []
+    private let stitcher = ScrollingStitcher()
+    private var viewportHeight = 0
     private var autoScrolling = false
     private var manualMode = false
     private var manualTrackingTask: Task<Void, Never>?
@@ -40,9 +38,8 @@ final class ScrollingCapture {
         // 否则下面的覆盖赋值会让旧滚动事件 monitor / HUD 永远失去引用、无法清理。
         guard hud == nil else { return }
         self.region = region
-        segments.removeAll()
-        stitchedHeight = 0
-        lastGray = []
+        stitcher.reset()
+        viewportHeight = 0
         let hud = ScrollingHUDWindow(onFinish: { [weak self] in self?.finish() },
                                      onCancel: { [weak self] in self?.cancel() },
                                      onToggleScroll: { [weak self] in self?.toggleAutoScroll() },
@@ -77,7 +74,7 @@ final class ScrollingCapture {
     // MARK: - 滚动方式选择
 
     private func chooseAuto() {
-        guard segments.isEmpty, region != nil else { return }
+        guard stitcher.outputHeight == 0, region != nil else { return }
         hud?.setRunningMode()
         Task { @MainActor in
             await prepareCapture()
@@ -87,7 +84,7 @@ final class ScrollingCapture {
     }
 
     private func chooseManual() {
-        guard segments.isEmpty, region != nil else { return }
+        guard stitcher.outputHeight == 0, region != nil else { return }
         hud?.setRunningMode()
         Task { @MainActor in
             await prepareCapture()
@@ -129,7 +126,7 @@ final class ScrollingCapture {
     private static let scrollMarker: Int64 = 0x53414b555241
 
     private func startAutoScroll() {
-        guard region != nil, !autoScrolling, !segments.isEmpty else { return }
+        guard region != nil, !autoScrolling, stitcher.outputHeight > 0 else { return }
         guard PermissionCenter.accessibilityGranted() || PermissionCenter.requestAccessibility() else {
             beginManualGuidance(message: L("自动滚动需要辅助功能权限，请精准滚动"))
             PermissionCenter.openAccessibilitySettings()
@@ -145,33 +142,49 @@ final class ScrollingCapture {
         hud?.setRunningMode()
         hud?.setScrollState(L("自动滚动中"), running: true)
         autoScrollTask = Task { @MainActor [weak self] in
+            var idleSteps = 0
             while let self, self.autoScrolling, !Task.isCancelled {
-                var advanced = false
-                // 每步两轮：先常规步长，匹配不到再加大步长重发一次，
-                // 兼容滚动动画慢、对 line 滚动不敏感的页面。
-                for lines in [3, 6] {
+                let lines = max(2, min(6, Int(Double(self.viewportHeight) / 220)))
+                var committed = false
+                // 每步最多试三次：先常规步长，不足再补一个更小的步长
+                for attempt in 0..<3 {
                     guard self.autoScrolling, !Task.isCancelled else { break }
-                    self.postScroll(lines: lines)
-                    try? await Task.sleep(for: .milliseconds(500))
-                    // Retry the same scroll position before sending another scroll.
-                    // This prevents one late/animated frame from causing the next
-                    // successful match to swallow several page segments.
-                    for attempt in 0..<3 {
-                        guard !Task.isCancelled, self.autoScrolling else { break }
-                        advanced = await self.captureOnce()
-                        if advanced { break }
-                        if attempt < 2 {
-                            try? await Task.sleep(for: .milliseconds(300))
+                    self.postScroll(lines: attempt == 0 ? lines : max(1, lines / 2))
+                    // 不看固定时间，而是等画面真的停稳：连续两次匹配到同一位移才提交
+                    var stable: Int?
+                    var settled: CGImage?
+                    let deadline = Date().addingTimeInterval(0.9)
+                    while Date() < deadline, self.autoScrolling, !Task.isCancelled {
+                        try? await Task.sleep(for: .milliseconds(45))
+                        guard let frame = await self.captureCurrentFrame() else { continue }
+                        let probe = self.stitcher.match(ScrollingFrame(image: frame))
+                        if probe.confident, probe.delta >= 6 {
+                            if let previous = stable, abs(previous - probe.delta) <= 4 {
+                                settled = frame
+                                stable = probe.delta
+                                break
+                            }
+                            stable = probe.delta
+                        } else {
+                            stable = nil
                         }
                     }
-                    if advanced { break }
+                    if let frame = settled {
+                        committed = self.append(frame, expectedDelta: stable)
+                        if committed { break }
+                    }
                 }
-                guard advanced else {
-                    // 放弃自动滚动但不停会话：切入精准手动模式。
-                    self.stopAutoScroll(message: L("未确认到新的滚动内容，已切换精准手动"))
-                    break
+                if committed {
+                    idleSteps = 0
+                } else {
+                    idleSteps += 1
+                    // 连续几步都没有新内容：当作已经到底，直接收尾
+                    if idleSteps >= 4 {
+                        self.stopAutoScroll(continueManually: false)
+                        self.finish()
+                        return
+                    }
                 }
-                try? await Task.sleep(for: .milliseconds(350))
             }
         }
     }
@@ -220,7 +233,7 @@ final class ScrollingCapture {
     }
 
     private func configureManualTarget() {
-        let height = segments.last?.image.height ?? 0
+        let height = viewportHeight
         guard height > 0 else {
             manualTargetShift = 0
             manualMinShift = 0
@@ -284,35 +297,35 @@ final class ScrollingCapture {
     }
 
     private func updateManualCandidate(_ frame: CGImage) {
-        guard !segments.isEmpty else { return }
-        let grayNew = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: frame.height)
-        let match = ScrollingMatch.bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: frame.height)
-        manualCandidateShift = match.shift
-        manualCandidateReliable = ScrollingMatch.isReliable(match: match, height: frame.height)
+        guard stitcher.outputHeight > 0 else { return }
+        let result = stitcher.match(ScrollingFrame(image: frame))
+        let shift = result.delta
+        manualCandidateShift = shift
+        manualCandidateReliable = result.confident && shift >= 3
         manualCandidateFrame = manualCandidateReliable ? frame : nil
         if manualCandidateReliable {
-            if let previous = manualPreviousCandidateShift, abs(previous - match.shift) <= 4 {
+            if let previous = manualPreviousCandidateShift, abs(previous - shift) <= 4 {
                 manualStableSamples += 1
             } else {
                 manualStableSamples = 1
             }
-            manualPreviousCandidateShift = match.shift
+            manualPreviousCandidateShift = shift
         } else {
             manualStableSamples = 0
             manualPreviousCandidateShift = nil
         }
 
         let state: String
-        if !manualCandidateReliable || match.shift < 3 {
+        if !manualCandidateReliable || shift < 3 {
             state = L("继续滚动，停下后我会校准")
-        } else if match.shift < manualMinShift {
-            state = String(format: L("再向下滚动约 %d px"), manualMinShift - match.shift)
-        } else if match.shift > manualMaxShift {
-            state = String(format: L("向上回退约 %d px"), match.shift - manualTargetShift)
+        } else if shift < manualMinShift {
+            state = String(format: L("再向下滚动约 %d px"), manualMinShift - shift)
+        } else if shift > manualMaxShift {
+            state = String(format: L("向上回退约 %d px"), shift - manualTargetShift)
         } else {
             state = L("到位了，停一下")
         }
-        hud?.setManualProgress(shift: match.shift, target: manualTargetShift,
+        hud?.setManualProgress(shift: shift, target: manualTargetShift,
                                min: manualMinShift, max: manualMaxShift, state: state)
     }
 
@@ -334,7 +347,7 @@ final class ScrollingCapture {
                                    min: manualMinShift, max: manualMaxShift, state: state)
             return
         }
-        guard append(frame) else {
+        guard append(frame, expectedDelta: manualCandidateShift) else {
             hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
                                    min: manualMinShift, max: manualMaxShift,
                                    state: L("未找到可靠重叠，请回到上一段重试"))
@@ -407,50 +420,26 @@ final class ScrollingCapture {
         return append(frame)
     }
 
-    private func append(_ frame: CGImage) -> Bool {
-        let width = frame.width
-        let height = frame.height
-        guard height > 4 else { return false }
-
-        if segments.isEmpty {
-            segments = [(frame, CGRect(x: 0, y: 0, width: width, height: height))]
-            stitchedHeight = height
-            stitchedWidth = width
-            lastGray = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: height)
+    @discardableResult
+    private func append(_ frame: CGImage, expectedDelta: Int? = nil) -> Bool {
+        viewportHeight = frame.height
+        let outcome = stitcher.append(ScrollingFrame(image: frame), expectedDelta: expectedDelta)
+        switch outcome {
+        case .initialized, .appended:
             updateHUD()
             return true
-        }
-
-        let grayNew = ScrollingMatch.blurVertical(ScrollingMatch.gray(frame), width: 60, height: height)
-        let match = ScrollingMatch.bestVerticalShift(prev: lastGray, next: grayNew, width: 60, height: height)
-        Log.capture.debug("长截图匹配 shift=\(match.shift) score=\(match.score) score0=\(match.score0) height=\(height)")
-        guard match.shift >= 3, match.shift < height - 8 else {
-            return false // 保留上一帧作为基准，等待同一步的稳定画面重试
-        }
-        // 绝对阈值或相对阈值任一通过：非整数落点靠模糊压低分数；
-        // 懒加载/局部动画靠"远优于静止基线 score0"的相对判定兜底
-        guard match.score <= 10 || match.score < match.score0 - match.score else {
+        case .ignoredNoMovement, .alignmentFailed, .heightLimit:
             return false
         }
-        guard stitchedHeight < 60000 else {
-            return false // 安全上限，避免长图无限长
-        }
-        // next 真正新增的部分：next 的底部 shift 行（内容坐标从上一帧底部继续）
-        let newRect = CGRect(x: 0, y: height - match.shift, width: width, height: match.shift)
-        segments.append((frame, newRect))
-        stitchedHeight += match.shift
-        lastGray = grayNew
-        updateHUD()
-        return true
     }
 
     private func updateHUD() {
-        hud?.setHeight(stitchedHeight)
+        hud?.setHeight(stitcher.outputHeight)
         // 预览节流，避免长图越拼越大时合成开销拖慢采集
         let now = Date()
         guard now.timeIntervalSince(lastPreviewTime) > 1.2 else { return }
         lastPreviewTime = now
-        if let composed = compose() { preview?.update(image: composed) }
+        if let composed = stitcher.previewImage(maxPixelWidth: 240) { preview?.update(image: composed) }
     }
 
     private func finish() {
@@ -479,22 +468,17 @@ final class ScrollingCapture {
         hud = nil
         preview?.orderOut(nil)
         preview = nil
-        segments.removeAll()
+        stitcher.reset()
         region = nil
     }
 
     private func undoLastSegment() {
         guard !autoScrolling else { return }
-        guard segments.count > 1 else {
+        guard stitcher.undo() else {
             hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
                                    min: manualMinShift, max: manualMaxShift,
                                    state: L("还没有可撤销的段落"))
             return
-        }
-        segments.removeLast()
-        stitchedHeight = segments.reduce(0) { $0 + Int($1.rect.height) }
-        if let last = segments.last {
-            lastGray = ScrollingMatch.blurVertical(ScrollingMatch.gray(last.image), width: 60, height: last.image.height)
         }
         manualCandidateFrame = nil
         manualCandidateShift = 0
@@ -518,18 +502,6 @@ final class ScrollingCapture {
     }
 
     private func compose() -> CGImage? {
-        guard stitchedWidth > 0, stitchedHeight > 0 else { return nil }
-        guard let ctx = CGContext(data: nil, width: stitchedWidth, height: stitchedHeight,
-                                  bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        var yFromTop = 0
-        for segment in segments {
-            guard let sub = segment.image.cropping(to: segment.rect) else { continue }
-            let drawY = CGFloat(stitchedHeight - yFromTop) - segment.rect.height
-            ctx.draw(sub, in: CGRect(x: 0, y: drawY, width: CGFloat(segment.rect.width), height: segment.rect.height))
-            yFromTop += Int(segment.rect.height)
-        }
-        return ctx.makeImage()
+        stitcher.mergedImage()
     }
 }
