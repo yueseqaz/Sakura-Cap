@@ -1,5 +1,16 @@
 import AppKit
 
+// MCP stdio 模式：把进程交给同目录下的 helper，让客户端只认 app 这一个路径。
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--mcp" {
+    let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/sakura-cap-mcp")
+    var argv: [UnsafeMutablePointer<CChar>?] = [strdup(helper.path)]
+    for argument in CommandLine.arguments.dropFirst(2) { argv.append(strdup(argument)) }
+    argv.append(nil)
+    execv(helper.path, &argv)
+    FileHandle.standardError.write(Data("缺少 MCP 服务：\(helper.path)\n".utf8))
+    exit(1)
+}
+
 // Worker mode must exit before creating AppDelegate or scheduling OCR prewarm.
 if OCRWorker.runIfRequested() { exit(0) }
 // 录制探针：同样在 AppDelegate 之前接管，用于首帧亮度回归。

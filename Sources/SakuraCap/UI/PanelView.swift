@@ -626,6 +626,7 @@ struct PanelView: View {
                     Toggle("启用外部 MCP 工具", isOn: $settings.screenshotMCPEnabled)
                     if settings.screenshotMCPEnabled {
                         Toggle("允许返回截图预览", isOn: $settings.screenshotMCPPreviews)
+                        MCPInstallGuide()
                     }
                     Text(L("启用后，同一用户的本机工具可以截图、录屏和剪辑。录屏默认关闭系统声音和麦克风，工具可以在请求中开启。允许预览时，外部工具可能将截图缩略图发送给模型。"))
                         .font(SettingsAppearance.detailFont)

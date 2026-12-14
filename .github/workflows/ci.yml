@@ -19,8 +19,17 @@ jobs:
           python3 Scripts/verify_website.py
           node --check docs/site.js
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache-dependency-path: MCP/go.sum
+
       - name: Build & package (ad-hoc)
         run: SIGN_IDENTITY=- ./build.sh
+
+      - name: MCP service tests
+        run: cd MCP && go test ./...
 
       - name: DMG layout and updater regressions
         run: |

@@ -1,23 +1,25 @@
 # Sakura-Cap MCP
 
-支持 MCP 本地 `stdio` 服务的外部客户端可以截屏、标注，也可以控制屏幕录制并调用视频工作台进行多段剪辑、画面效果和多格式导出。需要 macOS 14 或更新版本及包含 MCP 的 Sakura-Cap 构建。
+支持 MCP 本地 `stdio` 服务的外部客户端可以截屏、标注，也可以控制屏幕录制并调用视频工作台进行多段剪辑、画面效果和多格式导出。需要 macOS 14 或更新版本。
+
+MCP 服务随应用一起分发，位于 `Sakura-Cap.app/Contents/MacOS/sakura-cap-mcp`，不需要单独编译。客户端统一通过应用主程序启动：
+
+```
+命令：/Applications/Sakura-Cap.app/Contents/MacOS/SakuraCap
+参数：--mcp
+```
 
 ## 安装
 
-1. 构建并打开新版 Sakura-Cap。在「设置 → 通用 → 外部 MCP 工具」开启「启用外部 MCP 工具」并选择输出目录。在 macOS「隐私与安全性 → 屏幕与系统音频录制」中允许 Sakura-Cap。
-2. 在仓库根目录用 Go 1.25 或更新版本构建独立服务。
+1. 打开 Sakura-Cap，在「设置 → 通用 → 外部截图工具」开启「启用外部 MCP 工具」并选择输出目录；如需让模型看到截图缩略图，再开启「允许返回截图预览」。
+2. 在同一区域选好客户端（Claude Code / Claude Desktop / Cursor），点「复制配置」。
+3. 粘贴到对应客户端并重启它：
+   - Claude Code：把命令粘贴到终端执行一次
+   - Claude Desktop：合并进 `~/Library/Application Support/Claude/claude_desktop_config.json`
+   - Cursor：合并进 `~/.cursor/mcp.json`
+4. 保持 Sakura-Cap 运行，并在 macOS「隐私与安全性 → 屏幕与系统音频录制」中允许 Sakura-Cap。
 
-   ```sh
-   (cd MCP && go build -trimpath -o ../build/sakura-cap-mcp .)
-   ```
-
-3. 在外部客户端添加本地 `stdio` 服务，`command` 填写 `build/sakura-cap-mcp` 的绝对路径，参数留空。使用 Claude Code 时，在仓库根目录运行下面的命令，然后用 `/mcp` 查看连接状态。
-
-   ```sh
-   claude mcp add --transport stdio sakura-cap -- "$PWD/build/sakura-cap-mcp"
-   ```
-
-使用时保持 Sakura-Cap 运行。试一句「截取我选的窗口，把『保存』框出来，导出 PNG」。
+试一句「截取我选的窗口，把『保存』框出来，导出 PNG」。
 
 ## 工具
 
