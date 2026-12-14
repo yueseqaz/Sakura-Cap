@@ -9,14 +9,23 @@ struct MCPInstallGuide: View {
     @StateObject private var state = MCPGuideState()
 
     enum Client: String, CaseIterable, Identifiable {
-        case claudeCode, claudeDesktop, cursor
+        case generic, claudeCode, claudeDesktop, cursor
 
         var id: String { rawValue }
         var label: String {
             switch self {
+            case .generic: return L("通用")
             case .claudeCode: return "Claude Code"
             case .claudeDesktop: return "Claude Desktop"
             case .cursor: return "Cursor"
+            }
+        }
+
+        var instruction: String {
+            switch self {
+            case .generic: return L("把 command 与 args 填到任意 stdio 客户端")
+            case .claudeCode: return L("在终端运行命令")
+            case .claudeDesktop, .cursor: return L("写入配置文件")
             }
         }
     }
@@ -45,7 +54,7 @@ struct MCPInstallGuide: View {
                 .disabled(state.copied)
             }
 
-            Text(state.client == .claudeCode ? L("在终端运行命令") : L("写入配置文件"))
+            Text(state.client.instruction)
                 .font(SettingsAppearance.detailFont)
                 .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
             if let hint = fileHint {
@@ -73,7 +82,7 @@ struct MCPInstallGuide: View {
 
     private var fileHint: String? {
         switch state.client {
-        case .claudeCode: return nil
+        case .generic, .claudeCode: return nil
         case .claudeDesktop: return "~/Library/Application Support/Claude/claude_desktop_config.json"
         case .cursor: return "~/.cursor/mcp.json"
         }
@@ -84,6 +93,13 @@ struct MCPInstallGuide: View {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         switch state.client {
+        case .generic:
+            return """
+            {
+              "command": "\(escaped)",
+              "args": ["--mcp"]
+            }
+            """
         case .claudeCode:
             return "claude mcp add --transport stdio sakura-cap -- \"\(executable)\" --mcp"
         case .claudeDesktop, .cursor:
@@ -102,7 +118,7 @@ struct MCPInstallGuide: View {
 }
 
 private final class MCPGuideState: ObservableObject {
-    @Published var client: MCPInstallGuide.Client = .claudeCode
+    @Published var client: MCPInstallGuide.Client = .generic
     @Published private(set) var copied = false
     private var resetTask: Task<Void, Never>?
 

@@ -12,6 +12,7 @@ final class ScreenshotMCPListener {
     private let service = ScreenshotMCPService()
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var idleClearTask: Task<Void, Never>?
     private var enabled = false
 
     func attach(recordingController: RecordingController) {
@@ -103,6 +104,8 @@ final class ScreenshotMCPListener {
     private func handle(_ data: Data, on connection: NWConnection) async {
         let id = ObjectIdentifier(connection)
         guard connections[id] === connection else { return }
+        idleClearTask?.cancel()
+        idleClearTask = nil
         let reply: [String: Any]
         do {
             guard enabled else { throw ScreenshotMCPError("automation_disabled", "Enable External MCP Tools in Sakura-Cap Settings → General.") }
@@ -125,5 +128,19 @@ final class ScreenshotMCPListener {
 
     private func close(_ id: ObjectIdentifier) {
         connections.removeValue(forKey: id)?.cancel()
+        guard connections.isEmpty else { return }
+        scheduleIdleClear()
+    }
+
+    /// 客户端不再调用时释放截图资产：截图是整幅位图，留在内存里等于白占。
+    /// 连接是按请求建立的，所以不能一断开就清；等一段空闲再清。
+    private func scheduleIdleClear() {
+        idleClearTask?.cancel()
+        idleClearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
+            guard !Task.isCancelled, let self, self.connections.isEmpty else { return }
+            self.service.clear()
+            Log.app.debug("MCP 空闲，已释放截图与视频资产")
+        }
     }
 }
