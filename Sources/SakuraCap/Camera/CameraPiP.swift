@@ -1,6 +1,6 @@
 // [INPUT]: 依赖AVFoundation、录制设置与 LucideIcon。
 // [OUTPUT]: 提供摄像头画中画控制器与预览浮窗。
-// [POS]: Camera 的设备采集和浮窗入口，跟随录制目标。
+// [POS]: Camera 的设备采集和浮窗入口，跟随录制目标与当前自动化会话配置。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVFoundation
@@ -23,7 +23,7 @@ final class CameraPiP: ObservableObject {
 
     /// Used by screenshot filters to exclude the preview from captured images.
     var previewWindowNumber: CGWindowID? {
-        guard previewEnabled, let number = window?.windowNumber, number > 0 else { return nil }
+        guard showingPreview, let number = window?.windowNumber, number > 0 else { return nil }
         return CGWindowID(number)
     }
 
@@ -41,6 +41,9 @@ final class CameraPiP: ObservableObject {
     private var isProgrammaticFrame = false
     private weak var controller: RecordingController?
     private var configuredDeviceID: String?
+    private var automationCameraClosed = false
+    private var automation: AutomationRecordingConfiguration? { controller?.automationConfiguration }
+    private var showingPreview: Bool { previewEnabled && automation == nil }
 
     private init() {
         refreshDevices()
@@ -95,6 +98,7 @@ final class CameraPiP: ObservableObject {
 
     /// 设置面板开关
     func setEnabled(_ enabled: Bool) {
+        guard automation == nil else { return }
         guard enabled else { sync(); return }
         refreshPermissionStatus()
         requestPermissionIfNeeded { [weak self] in self?.sync() }
@@ -149,6 +153,11 @@ final class CameraPiP: ObservableObject {
 
     /// 画中画上的关闭按钮：关掉并同步关闭设置开关（并提示可重新开启）
     func disable() {
+        if automation != nil {
+            automationCameraClosed = true
+            sync()
+            return
+        }
         if previewEnabled {
             previewEnabled = false
             sync()
@@ -170,9 +179,10 @@ final class CameraPiP: ObservableObject {
 
     func sync() {
         let visible: [RecordingController.State] = [.ready, .preparing, .countdown, .recording]
-        guard previewEnabled || (AppSettings.shared.cameraPiPEnabled &&
-              controller.map { visible.contains($0.state) } == true) else {
-            stop()
+        if automation == nil { automationCameraClosed = false }
+        let enabled = automation.map { $0.cameraPiP && !automationCameraClosed } ?? AppSettings.shared.cameraPiPEnabled
+        guard showingPreview || (enabled && controller.map { visible.contains($0.state) } == true) else {
+            stop(immediately: automation != nil)
             return
         }
         start()
@@ -208,13 +218,17 @@ final class CameraPiP: ObservableObject {
         running = true
     }
 
-    private func stop() {
+    private func stop(immediately: Bool = false) {
         userMovedWindow = false
         window?.setPreviewReady(false)
         if let window, window.isVisible {
-            Motion.fadeOutWindow(window, duration: Motion.fast)
+            if immediately {
+                window.orderOut(nil)
+            } else {
+                Motion.fadeOutWindow(window, duration: Motion.fast)
+            }
         }
-        if session.isRunning {
+        if running {
             let session = self.session
             sessionQueue.async { if session.isRunning { session.stopRunning() } }
         }
@@ -224,10 +238,13 @@ final class CameraPiP: ObservableObject {
     // MARK: - 会话配置
 
     private func configureDeviceIfNeeded() {
-        let id = AppSettings.shared.cameraPiPDeviceID
-        guard configuredDeviceID != id else { return }
-        configuredDeviceID = id
-        let device = devices.first { $0.uniqueID == id } ?? AVCaptureDevice.default(for: .video)
+        let id = automation?.cameraDeviceID ?? AppSettings.shared.cameraPiPDeviceID
+        let selected = devices.first { $0.uniqueID == id }
+        let fallback = automation == nil || id.isEmpty ? AVCaptureDevice.default(for: .video) : nil
+        let device = selected ?? fallback
+        let effectiveID = device?.uniqueID ?? ""
+        guard configuredDeviceID != effectiveID else { return }
+        configuredDeviceID = effectiveID
         sessionQueue.async { [session, videoOutput, frameStore, frameQueue] in
             session.beginConfiguration()
             for input in session.inputs { session.removeInput(input) }
@@ -304,13 +321,13 @@ final class CameraPiP: ObservableObject {
 
     private func applyMirrorOnly() {
         guard let window else { return }
-        window.setMirrored(previewEnabled ? true : AppSettings.shared.cameraPiPMirror)
+        window.setMirrored(showingPreview ? true : (automation?.cameraMirror ?? AppSettings.shared.cameraPiPMirror))
     }
 
     private func applyConfiguration() {
         guard let window else { return }
         let settings = AppSettings.shared
-        if previewEnabled {
+        if showingPreview {
             window.contentAspectRatio = NSSize(width: 4, height: 3)
             if !previewFrameInitialized {
                 resizePreviewWindow()
@@ -323,7 +340,7 @@ final class CameraPiP: ObservableObject {
         window.contentAspectRatio = NSSize(width: 16, height: 9)
         window.sharingType = .readOnly
         let target = RecordingTarget.rect() ?? (NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
-        let width = max(160, target.width * settings.cameraPiPSize / 100)
+        let width = max(160, target.width * (automation?.cameraSize ?? settings.cameraPiPSize) / 100)
         let size = NSSize(width: width, height: (width * 9.0 / 16.0).rounded())
         let targetFrame: NSRect
         if userMovedWindow {
@@ -331,12 +348,12 @@ final class CameraPiP: ObservableObject {
             let clampedY = min(max(target.minY + 12, window.frame.midY - size.height / 2), target.maxY - size.height - 12)
             targetFrame = NSRect(x: clampedX, y: clampedY, width: size.width, height: size.height)
         } else {
-            targetFrame = Self.frame(size: size, corner: settings.cameraPiPCorner, in: target)
+            targetFrame = Self.frame(size: size, corner: automation?.cameraCorner ?? settings.cameraPiPCorner, in: target)
         }
         isProgrammaticFrame = true
         Motion.setFrame(window, to: targetFrame, display: true, animate: window.isVisible, duration: Motion.fast)
         isProgrammaticFrame = false
-        window.setMirrored(settings.cameraPiPMirror)
+        window.setMirrored(automation?.cameraMirror ?? settings.cameraPiPMirror)
     }
 
     private static func frame(size: NSSize, corner: PiPCorner, in target: NSRect) -> NSRect {

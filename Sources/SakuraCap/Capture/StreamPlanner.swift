@@ -15,61 +15,104 @@ import CoreVideo
 /// - 输出分辨率 = 捕获分辨率，1:1 无中间缩放；宽高强制偶数（4:2:0 编码要求）
 @MainActor
 enum StreamPlanner {
-    static func buildSpecs(settings: AppSettings, catalog: DisplayCatalog) throws -> [StreamSpec] {
-        guard let directory = settings.outputDirectory else { throw RecordingError.noOutputDirectory }
-        let stamp = FileName.base()
+    static func buildSpecs(settings: AppSettings, catalog: DisplayCatalog,
+                           automation: AutomationRecordingConfiguration? = nil) throws -> [StreamSpec] {
+        guard let directory = automation?.outputDirectory ?? settings.outputDirectory else { throw RecordingError.noOutputDirectory }
+        let stamp = FileName.base(pattern: automation?.fileNamePattern)
+        let systemAudio = automation?.systemAudio ?? settings.recordSystemAudio
+        let resolution = automation?.outputResolution ?? settings.outputResolution
         var specs: [StreamSpec] = []
+        var window: (filter: SCContentFilter, name: String)?
+        let target = automation?.target
+        if case .window(let filter, let name, _) = target {
+            window = (filter, name)
+        } else if automation == nil, #available(macOS 14.0, *), let pending = WindowCaptureStore.shared.consume() {
+            window = (pending.filter, pending.name)
+        }
 
-        // 窗口录制：若由系统共享选择器选定了窗口，优先按窗口出片
-        if #available(macOS 14.0, *), let pending = WindowCaptureStore.shared.consume() {
+        if #available(macOS 14.0, *), let pending = window {
             let filter = pending.filter
             let scale = CGFloat(filter.pointPixelScale)
             let (w, h) = evenDimensions(Int((filter.contentRect.width * scale).rounded()),
                                         Int((filter.contentRect.height * scale).rounded()))
             specs.append(StreamSpec(displayID: nil,
                                     filter: filter,
-                                    config: baseConfig(settings: settings, width: w, height: h, source: .zero,
-                                                       capturesAudio: settings.recordSystemAudio),
+                                    config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: .zero,
+                                                       capturesAudio: systemAudio),
                                     fileURL: fileURL(in: directory, stamp: stamp, suffix: " - \(pending.name)"),
                                     pixelWidth: w,
                                     pixelHeight: h,
                                     cropRect: nil,
-                                    capturesSystemAudio: settings.recordSystemAudio,
+                                    capturesSystemAudio: systemAudio,
                                     displayName: pending.name,
                                     captureBounds: filter.contentRect))
             return specs
         }
 
-        switch settings.captureMode {
-        case .display:
-            let chosen: [DisplayInfo]
+        let mode: CaptureMode
+        let region: RegionSelection?
+        let chosen: [DisplayInfo]
+        switch target {
+        case .window:
+            throw RecordingError.noSpecs
+        case .display(let id):
+            guard let info = catalog.displays.first(where: { $0.id == id }), CGDisplayIsActive(id) != 0 else {
+                throw RecordingError.displayMissing
+            }
+            mode = .display
+            chosen = [info]
+            region = nil
+        case .allDisplays:
+            mode = .display
+            chosen = catalog.displays
+            region = nil
+        case .region(let id, let rect):
+            guard let info = catalog.displays.first(where: { $0.id == id }), CGDisplayIsActive(id) != 0 else {
+                throw RecordingError.displayMissing
+            }
+            // Revalidate against the latest display geometry before planning a crop.
+            guard rect.maxX <= info.widthPt, rect.maxY <= info.heightPt else { throw RecordingError.noRegion }
+            region = RegionSelection(displayID: id, sckRect: rect,
+                                     pixelWidth: Int((rect.width * info.scaleFactor).rounded()),
+                                     pixelHeight: Int((rect.height * info.scaleFactor).rounded()))
+            mode = .region
+            chosen = []
+        case nil:
+            mode = settings.captureMode
+            region = settings.lastRegion
             if settings.allDisplaysParallel {
                 chosen = catalog.displays
-                guard !chosen.isEmpty else { throw RecordingError.noDisplays }
-            } else {
-                guard let info = catalog.displays.first(where: { $0.id == settings.selectedDisplayID }) ?? catalog.displays.first else {
-                    throw RecordingError.noDisplays
-                }
+            } else if let info = catalog.displays.first(where: { $0.id == settings.selectedDisplayID }) ?? catalog.displays.first {
                 chosen = [info]
+            } else {
+                chosen = []
             }
+        }
+
+        switch mode {
+        case .display:
+            guard !chosen.isEmpty else { throw RecordingError.noDisplays }
             for info in chosen {
-                guard let display = catalog.scDisplay(for: info.id) else { continue }
+                guard let display = catalog.scDisplay(for: info.id), automation == nil || CGDisplayIsActive(info.id) != 0 else {
+                    if automation != nil { throw RecordingError.displayMissing }
+                    continue
+                }
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 // DisplayCatalog.widthPx/heightPx 来自 CGDisplayMode 的真实像素。
                 // 千万不要用 SCDisplay.width/height：现代 macOS 上它返回逻辑点，
                 // 按 1x 采集会让 Retina 录屏整体发糊。
                 let native = evenDimensions(info.widthPx, info.heightPx)
                 // 输出分辨率：需要缩小就直接让 SCK 输出目标尺寸（原生采样、无中间缩放）
-                let (w, h) = outputSize(native, resolution: settings.outputResolution)
+                let (w, h) = outputSize(native, resolution: resolution)
                 // 全屏过滤器已经限定了显示器范围；不传 sourceRect，避免不同 macOS 版本
                 // 对 sourceRect 单位（pt/px）解释不一致，导致 Retina 画面被二次缩放。
                 let source = CGRect.zero
                 // 并行模式下系统音频只写进主屏文件，避免 N 份重复音轨
-                let capturesAudio = settings.recordSystemAudio && (chosen.count == 1 || info.isMain)
+                let capturesAudio = systemAudio && (chosen.count == 1 || info.isMain)
                 let suffix = chosen.count > 1 ? " - \(FileName.sanitize(info.name))" : ""
                 specs.append(StreamSpec(displayID: info.id,
                                         filter: filter,
-                                        config: baseConfig(settings: settings, width: w, height: h, source: source,
+                                        config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: source,
                                                            capturesAudio: capturesAudio),
                                         fileURL: fileURL(in: directory, stamp: stamp, suffix: suffix, excluding: Set(specs.map(\.fileURL))),
                                         pixelWidth: w,
@@ -80,7 +123,7 @@ enum StreamPlanner {
                                         captureBounds: CGDisplayBounds(info.id)))
             }
         case .region:
-            guard let region = settings.lastRegion else { throw RecordingError.noRegion }
+            guard let region else { throw RecordingError.noRegion }
             guard catalog.displays.contains(where: { $0.id == region.displayID }),
                   let display = catalog.scDisplay(for: region.displayID) else {
                 throw RecordingError.displayMissing
@@ -91,7 +134,7 @@ enum StreamPlanner {
             // 左上原点），width/height 用区域原生像素；乘缩放反而会裁错区域。
             // region.pixelWidth/Height 在选择时就按 CGDisplayMode 换算好了。
             let native = evenDimensions(region.pixelWidth, region.pixelHeight)
-            let (w, h) = outputSize(native, resolution: settings.outputResolution)
+            let (w, h) = outputSize(native, resolution: resolution)
             // sckRect 是该屏本地（左上原点）坐标，映射全局点击位置时补上显示器原点
             let displayOrigin = CGDisplayBounds(region.displayID).origin
             let regionBounds = CGRect(origin: CGPoint(x: displayOrigin.x + region.sckRect.minX,
@@ -99,13 +142,13 @@ enum StreamPlanner {
                                       size: region.sckRect.size)
             specs.append(StreamSpec(displayID: region.displayID,
                                     filter: filter,
-                                    config: baseConfig(settings: settings, width: w, height: h, source: region.sckRect,
-                                                       capturesAudio: settings.recordSystemAudio),
+                                    config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: region.sckRect,
+                                                       capturesAudio: systemAudio),
                                     fileURL: fileURL(in: directory, stamp: stamp, suffix: L(" - 区域")),
                                     pixelWidth: w,
                                     pixelHeight: h,
                                     cropRect: nil,
-                                    capturesSystemAudio: settings.recordSystemAudio,
+                                    capturesSystemAudio: systemAudio,
                                     displayName: "区域",
                                     captureBounds: regionBounds))
         }
@@ -128,22 +171,22 @@ enum StreamPlanner {
         return evenDimensions(Int((Double(w) * factor).rounded()), Int((Double(h) * factor).rounded()))
     }
 
-    private static func baseConfig(settings: AppSettings, width: Int, height: Int, source: CGRect,
+    private static func baseConfig(settings: AppSettings, automation: AutomationRecordingConfiguration?, width: Int, height: Int, source: CGRect,
                                    capturesAudio: Bool) -> SCStreamConfiguration {
         var config = SCStreamConfiguration()
         config.width = width
         config.height = height
         config.sourceRect = source
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, settings.fps.rawValue)))
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, (automation?.fps ?? settings.fps).rawValue)))
         config.queueDepth = 6
-        config.showsCursor = settings.showCursor
+        config.showsCursor = automation?.showCursor ?? settings.showCursor
         config.capturesAudio = capturesAudio
         // 不把本进程（提示音等）的声音采集进去；其他 App 的系统声音不受影响
         config.excludesCurrentProcessAudio = true
         if #available(macOS 14.0, *) {
             // BGRA 全范围 RGB 直采；实测不显式指定色彩空间会录出全黑
             config.pixelFormat = kCVPixelFormatType_32BGRA
-            config.colorSpaceName = settings.colorSpace == .displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB
+            config.colorSpaceName = (automation?.colorSpace ?? settings.colorSpace) == .displayP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB
             // 关键：默认 .automatic 会按「逻辑点」分辨率采样再放大到 width/height，
             // Retina 下必然模糊。.best 让 SCK 以显示器原生像素分辨率采样。
             config.captureResolution = .best

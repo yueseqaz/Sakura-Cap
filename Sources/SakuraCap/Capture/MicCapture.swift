@@ -6,6 +6,7 @@ import os
 final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let session = AVCaptureSession()
     private let output = AVCaptureAudioDataOutput()
+    private let sessionQueue = DispatchQueue(label: "com.sakura.sakuracap.mic.session", qos: .userInitiated)
     private let queue = DispatchQueue(label: "com.sakura.sakuracap.mic", qos: .userInitiated)
 
     // onBuffer：主线程写、采集队列读；audioFormat：采集队列写、任意线程轮询读。
@@ -20,10 +21,10 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         return _audioFormat
     }
 
-    func start() throws {
-        let selectedID = AppSettings.shared.microphoneDeviceID
-        let device = CaptureDevices.microphones().first { $0.uniqueID == selectedID }
-            ?? AVCaptureDevice.default(for: .audio)
+    func start(deviceID: String? = nil, allowFallback: Bool = true) throws {
+        let selectedID = deviceID ?? AppSettings.shared.microphoneDeviceID
+        let selected = CaptureDevices.microphones().first { $0.uniqueID == selectedID }
+        let device = selected ?? ((allowFallback || selectedID.isEmpty) ? AVCaptureDevice.default(for: .audio) : nil)
         guard let device else {
             throw RecordingError.noMicrophone
         }
@@ -38,7 +39,7 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         output.setSampleBufferDelegate(self, queue: queue)
         session.addOutput(output)
         session.commitConfiguration()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        sessionQueue.async { [self] in
             session.startRunning()
             Log.audio.info("麦克风采集运行中: \(self.session.isRunning)")
         }
@@ -46,8 +47,8 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 
     /// 等待设备格式就绪（一般几百毫秒内）
     func waitForFormat(timeout: TimeInterval) async -> (sampleRate: Double, channels: Int)? {
-        let deadline = Date().addingTimeInterval(timeout)
-        while audioFormat == nil, Date() < deadline {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while audioFormat == nil, !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return audioFormat
@@ -59,9 +60,9 @@ final class MicCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     }
 
     func stop() {
-        lock.lock(); defer { lock.unlock() }
-        _onBuffer = nil
-        session.stopRunning()
+        setOnBuffer(nil)
+        // Serialize against an in-flight start; never hold the callback lock while stopping.
+        sessionQueue.sync { session.stopRunning() }
         Log.audio.info("麦克风采集已停止")
     }
 

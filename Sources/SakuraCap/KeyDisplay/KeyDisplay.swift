@@ -16,6 +16,7 @@ final class KeyDisplay: ObservableObject {
     private var fadeTimer: Timer?
     private var fadeGeneration: UInt64 = 0
     private var capturing = false
+    private var captureOverride: Bool?
     private var settingsCancellable: AnyCancellable?
 
     private init() {
@@ -29,7 +30,7 @@ final class KeyDisplay: ObservableObject {
         settingsCancellable = AppSettings.shared.$keyDisplayEnabled
             .receive(on: DispatchQueue.main)
             .sink { [weak self] enabled in
-                guard let self else { return }
+                guard let self, self.captureOverride == nil else { return }
                 if enabled { self.start() } else { self.stop() }
             }
     }
@@ -63,13 +64,17 @@ final class KeyDisplay: ObservableObject {
         }
     }
 
-    func beginCapture() {
+    func beginCapture(showOverride: Bool? = nil) {
         capturing = true
-        start()
+        captureOverride = showOverride
+        if showOverride != false { start() }
     }
 
     func endCapture() {
         capturing = false
+        let restoreMonitoring = captureOverride != nil
+        captureOverride = nil
+        if restoreMonitoring, !AppSettings.shared.keyDisplayEnabled { stop() }
         fadeGeneration &+= 1
         fadeTimer?.invalidate()
         fadeTimer = nil
@@ -80,7 +85,7 @@ final class KeyDisplay: ObservableObject {
     }
 
     private func handle(_ label: String) {
-        guard capturing, isMonitoring, !label.isEmpty, AppSettings.shared.keyDisplayEnabled else { return }
+        guard capturing, isMonitoring, !label.isEmpty, captureOverride ?? AppSettings.shared.keyDisplayEnabled else { return }
         show(label)
     }
 

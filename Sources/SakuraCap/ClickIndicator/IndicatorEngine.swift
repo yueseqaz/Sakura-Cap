@@ -14,6 +14,7 @@ final class IndicatorEngine: ObservableObject {
     private let monitor = ClickMonitor()
     private var windows: [IndicatorWindow] = []
     private var capturing = false
+    private var captureOverride: Bool?
     private var settingsCancellable: AnyCancellable?
 
     /// 录制期间的原始点击回调（无论点击标记是否显示），自动聚焦用它记录点击位置。
@@ -44,7 +45,7 @@ final class IndicatorEngine: ObservableObject {
         settingsCancellable = AppSettings.shared.$clickIndicatorEnabled
             .receive(on: DispatchQueue.main)
             .sink { [weak self] enabled in
-                guard let self else { return }
+                guard let self, self.captureOverride == nil else { return }
                 if enabled { self.start() } else { self.stop() }
             }
     }
@@ -75,14 +76,20 @@ final class IndicatorEngine: ObservableObject {
 
     /// requestIfNeeded=false 时不主动申请权限（无权限则监听静默不可用），
     /// 供点击记录在「点击标记关闭」时也能复用已有权限工作。
-    func beginCapture(requestIfNeeded: Bool = true) {
+    func beginCapture(requestIfNeeded: Bool = true, showOverride: Bool? = nil) {
         capturing = true
+        captureOverride = showOverride
+        if showOverride == false { return }
         start(requestIfNeeded: requestIfNeeded)
     }
 
     func endCapture() {
         capturing = false
+        let restoreMonitoring = captureOverride != nil
+        captureOverride = nil
         clearWindows()
+        if restoreMonitoring, !AppSettings.shared.clickIndicatorEnabled { stop() }
+        if restoreMonitoring, AppSettings.shared.clickIndicatorEnabled { start(requestIfNeeded: false) }
     }
 
     private func clearWindows() {
@@ -92,7 +99,7 @@ final class IndicatorEngine: ObservableObject {
 
     private func spawn(at cgPoint: CGPoint, isRight: Bool) {
         // 点击记录（自动聚焦）始终工作；箭头标记只在用户开启「点击标记」时出现
-        guard capturing, isMonitoring, AppSettings.shared.clickIndicatorEnabled else { return }
+        guard capturing, isMonitoring, captureOverride ?? AppSettings.shared.clickIndicatorEnabled else { return }
         guard let screen = ScreenCoordinate.screen(containingCGPoint: cgPoint) else { return }
         let window = IndicatorWindow(atCGPoint: cgPoint, onScreen: screen) { [weak self] finished in
             self?.windows.removeAll { $0 === finished }

@@ -31,7 +31,7 @@ final class FPSOverlay {
     }
 
     private func sync() {
-        guard AppSettings.shared.showFPSOverlay,
+        guard controller.automationConfiguration?.showFPSOverlay ?? AppSettings.shared.showFPSOverlay,
               controller.state == .recording,
               let target = RecordingTarget.rect() else {
             if let window, window.isVisible {

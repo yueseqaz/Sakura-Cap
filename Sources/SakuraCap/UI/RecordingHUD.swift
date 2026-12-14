@@ -146,6 +146,9 @@ final class RecordingHUDController {
             }
         }
         let settings = AppSettings.shared
+        if controller.automationConfiguration != nil, let target = RecordingTarget.rect() {
+            return NSScreen.screens.first { $0.frame.intersects(target) }
+        }
         let displayID = settings.captureMode == .region
             ? settings.lastRegion?.displayID : settings.selectedDisplayID
         if let displayID, let screen = NSScreen.screens.first(where: { $0.displayID == displayID }) {
