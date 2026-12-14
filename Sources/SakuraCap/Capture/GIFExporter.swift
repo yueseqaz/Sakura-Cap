@@ -46,12 +46,14 @@ enum GIFExporter {
     static func export(asset: AVAsset,
                        timeRange: CMTimeRange,
                        size: GIFSize,
+                       maxPixel: CGFloat? = nil,
                        videoComposition: AVVideoComposition? = nil,
                        fps: Int = 12,
                        to outputURL: URL) async throws {
         let stagingURL = outputURL.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).gif")
         defer { try? FileManager.default.removeItem(at: stagingURL) }
         try await writeFrames(asset: asset, timeRange: timeRange, size: size,
+                              maxPixel: maxPixel,
                               videoComposition: videoComposition, fps: fps, to: stagingURL)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: stagingURL, to: outputURL)
@@ -60,6 +62,7 @@ enum GIFExporter {
     private static func writeFrames(asset: AVAsset,
                                     timeRange: CMTimeRange,
                                     size: GIFSize,
+                                    maxPixel: CGFloat?,
                                     videoComposition: AVVideoComposition?,
                                     fps: Int,
                                     to outputURL: URL) async throws {
@@ -70,8 +73,10 @@ enum GIFExporter {
         let tolerance = CMTime(value: 1, timescale: CMTimeScale(max(1, fps * 2)))
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
-        if let maxPixel = size.maxPixel {
+        if let maxPixel {
             generator.maximumSize = CGSize(width: maxPixel, height: maxPixel)
+        } else if let presetMaximum = size.maxPixel {
+            generator.maximumSize = CGSize(width: presetMaximum, height: presetMaximum)
         }
 
         let duration = max(0, CMTimeGetSeconds(timeRange.duration))

@@ -1,3 +1,7 @@
+// [INPUT]: 工作台时间线音频或 MCP 已登记的本地源视频，以及识别语言。
+// [OUTPUT]: 带时间范围的字幕条。
+// [POS]: 复用系统语音识别；MCP 只使用已安装的设备端模型。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AVFoundation
 import Foundation
 import Speech
@@ -40,13 +44,20 @@ enum SubtitleTranscriber {
         }
     }
 
+    enum SourceVideoError: Error {
+        case analyzerUnavailable
+        case unsupportedLocale
+        case modelNotInstalled
+        case noAudioTrack
+        case invalidVideo
+    }
+
     /// 把合成时间线的音频（应用音量/静音混音）导出为 m4a，供识别器读取。
     static func exportTimelineAudio(asset: AVAsset, audioMix: AVAudioMix?, to url: URL) async throws {
         guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
             throw SubtitleTranscriberError.exportSessionUnavailable
         }
         exporter.audioMix = audioMix
-        exporter.shouldOptimizeForNetworkUse = true
         if #available(macOS 15.0, *) {
             try await exporter.export(to: url, as: .m4a)
         } else {
@@ -85,6 +96,45 @@ enum SubtitleTranscriber {
         return try await recognizeLegacy(audioURL: audioURL, locale: locale, progress: progress)
     }
 
+    /// MCP 专用：只接受本地媒体及已安装的设备端模型，不申请权限或下载模型。
+    static func recognizeSourceVideoOnDevice(_ url: URL, locale: Locale) async throws
+        -> (locale: String, cues: [SubtitleCue]) {
+        guard #available(macOS 26.0, *), SpeechTranscriber.isAvailable else {
+            throw SourceVideoError.analyzerUnavailable
+        }
+        guard url.isFileURL else { throw SourceVideoError.invalidVideo }
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ])
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0,
+              try await !asset.loadTracks(withMediaType: .video).isEmpty else {
+            throw SourceVideoError.invalidVideo
+        }
+        guard try await !asset.loadTracks(withMediaType: .audio).isEmpty else {
+            throw SourceVideoError.noAudioTrack
+        }
+        guard let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
+            throw SourceVideoError.unsupportedLocale
+        }
+        let module = SpeechTranscriber(locale: resolved, preset: .timeIndexedTranscriptionWithAlternatives)
+        guard await AssetInventory.status(forModules: [module]) == .installed else {
+            throw SourceVideoError.modelNotInstalled
+        }
+        try Task.checkCancellation()
+
+        let files = FileManager.default
+        let staging = files.temporaryDirectory.appendingPathComponent("sakuracap-transcription-\(UUID())", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: staging) }
+        let audio = staging.appendingPathComponent("source.m4a")
+        try await exportTimelineAudio(asset: asset, audioMix: nil, to: audio)
+        try Task.checkCancellation()
+
+        let cues = try await analyze(audioURL: audio, transcriber: module, sourceDuration: duration) { _ in }
+        return (resolved.identifier(.bcp47), cues.sorted { $0.start < $1.start })
+    }
+
     // MARK: SpeechAnalyzer（macOS 26+）
 
     @available(macOS 26.0, *)
@@ -105,6 +155,12 @@ enum SubtitleTranscriber {
             throw TranscribeError.modelUnavailable(error.localizedDescription)
         }
 
+        return try await analyze(audioURL: audioURL, transcriber: transcriber, progress: progress)
+    }
+
+    @available(macOS 26.0, *)
+    private static func analyze(audioURL: URL, transcriber: SpeechTranscriber, sourceDuration: Double? = nil,
+                                progress: @escaping @Sendable (Double) -> Void) async throws -> [SubtitleCue] {
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         let file: AVAudioFile
         do {
@@ -112,33 +168,45 @@ enum SubtitleTranscriber {
         } catch {
             throw TranscribeError.recognitionFailed(error.localizedDescription)
         }
-        let totalSeconds = max(0.1, Double(file.length) / file.processingFormat.sampleRate)
+        let audioDuration = max(0.1, Double(file.length) / file.processingFormat.sampleRate)
+        let totalSeconds = min(audioDuration, sourceDuration ?? audioDuration)
 
         // 消费结果流：每个 result 自带音频时间范围，正好当字幕条
-        let collector = Task { () -> [SubtitleCue] in
+        let collector = Task { () throws -> [SubtitleCue] in
             var cues: [SubtitleCue] = []
             do {
                 for try await result in transcriber.results {
                     let text = String(result.text.characters)
-                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                    let start = max(0, result.range.start.seconds)
-                    let end = min(totalSeconds, max(start + 0.4, result.range.end.seconds))
+                    let resultStart = result.range.start.seconds
+                    let resultEnd = result.range.end.seconds
+                    guard resultStart.isFinite, resultEnd.isFinite,
+                          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                    let start = max(0, resultStart)
+                    let end = min(totalSeconds, max(start + 0.4, resultEnd))
                     guard end > start else { continue }
                     cues.append(SubtitleCue(start: start, end: end, text: text))
                     progress(end)
                 }
             } catch {
+                // 工作台保留已经识别的字幕；MCP 需要完整结果，失败直接返回错误。
+                if sourceDuration != nil { throw error }
                 Log.app.error("字幕识别流中断: \(error.localizedDescription, privacy: .public)")
             }
             return cues
         }
-        do {
-            try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
-        } catch {
+        return try await withTaskCancellationHandler {
+            defer { collector.cancel() }
+            do {
+                try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
+                return try await collector.value
+            } catch {
+                await analyzer.cancelAndFinishNow()
+                throw TranscribeError.recognitionFailed(error.localizedDescription)
+            }
+        } onCancel: {
             collector.cancel()
-            throw TranscribeError.recognitionFailed(error.localizedDescription)
+            Task { await analyzer.cancelAndFinishNow() }
         }
-        return await collector.value
     }
 
     // MARK: SFSpeechRecognizer 分块（macOS 13–15 兜底）

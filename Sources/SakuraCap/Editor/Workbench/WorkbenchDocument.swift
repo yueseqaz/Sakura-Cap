@@ -258,7 +258,8 @@ enum WorkbenchEngine {
     /// 合成时间经文档映射回源时间）。excluding 用于标注编辑时隐藏当前段。
     /// base 为当前合成（或源）asset，提供渲染尺寸等元信息。
     static func videoComposition(document: WorkbenchDocument, base: AVAsset, renderSize: CGSize,
-                                 excluding annotationID: UUID? = nil) -> AVVideoComposition? {
+                                 excluding annotationID: UUID? = nil,
+                                 overlay: (@Sendable (Double, CIImage) -> CIImage)? = nil) -> AVVideoComposition? {
         guard !document.clips.isEmpty else { return nil }
         let segments = document.clips.map { (start: timelineStartIn(document: document, clip: $0),
                                              duration: $0.duration, sourceIn: $0.sourceIn) }
@@ -271,7 +272,7 @@ enum WorkbenchEngine {
              mosaic: segment.marks.filter { $0.tool == .mosaic })
         }
         let watermarkImage = document.watermark.flatMap { WatermarkRenderer.image(for: $0, size: renderSize) }
-        guard !focuses.isEmpty || !layers.isEmpty || watermarkImage != nil else { return nil }
+        guard !focuses.isEmpty || !layers.isEmpty || watermarkImage != nil || overlay != nil else { return nil }
 
         let outputSize = renderSize
         return AVVideoComposition(asset: base) { request in
@@ -330,7 +331,7 @@ enum WorkbenchEngine {
             if let watermarkImage {
                 output = CIImage(cgImage: watermarkImage).composited(over: output).cropped(to: bounds)
             }
-            request.finish(with: output, context: nil)
+            request.finish(with: overlay?(timelineSeconds, output) ?? output, context: nil)
         }
     }
 

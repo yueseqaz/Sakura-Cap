@@ -53,6 +53,12 @@ extension WorkbenchViewModel {
             let preset = isAudioOnly
                 ? (hasEdits ? AVAssetExportPresetAppleM4A : AVAssetExportPresetPassthrough)
                 : (hasEdits ? AVAssetExportPresetHighestQuality : AVAssetExportPresetPassthrough)
+            let temporaryAudio = FileManager.default.temporaryDirectory.appendingPathComponent("sakuracap-mix-\(UUID()).m4a")
+            defer { try? FileManager.default.removeItem(at: temporaryAudio) }
+            let mix = WorkbenchEngine.audioMix(document: document, audioTrackIDs: built.audioTrackIDs,
+                                               ttsTrackID: built.ttsTrackID)
+            let exportMix = isAudioOnly ? mix : try await WorkbenchEngine.prepareAudioForMP4(
+                built.composition, mix: mix, temporaryURL: temporaryAudio)
             guard let exporter = AVAssetExportSession(asset: built.composition, presetName: preset) else {
                 status = L("无法创建导出任务")
                 return
@@ -62,9 +68,7 @@ extension WorkbenchViewModel {
                                                                              base: built.composition,
                                                                              renderSize: videoSize)
             }
-            exporter.audioMix = WorkbenchEngine.audioMix(document: document,
-                                                         audioTrackIDs: built.audioTrackIDs,
-                                                         ttsTrackID: built.ttsTrackID)
+            exporter.audioMix = exportMix
             exporter.shouldOptimizeForNetworkUse = true
             if #available(macOS 15.0, *) {
                 try await exporter.export(to: outURL, as: isAudioOnly ? .m4a : .mp4)
