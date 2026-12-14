@@ -34,5 +34,5 @@ members:
   verify_website.py: 官网双语结构、链接与图片元数据校验。
   verify_window_presentation.sh: 编译并运行窗口呈现回归。
   verify_window_presentation.swift: 矢量绘制、状态着色、窗口层级与模态断言。
-  verify_workbench.swift: 水印颜色手势、编码视频、MiMo 协议及设置隔离断言。
+  verify_workbench.swift: 水印颜色手势、编码视频、MiMo 协议、设置隔离与 MCP 剪辑导出断言。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

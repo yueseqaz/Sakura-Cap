@@ -25,6 +25,7 @@ enum InlineScreenshotChecks {
             verifySelectionAndAnnotations()
             verifySelectionCursorRects()
             verifyCropScaling()
+            if #available(macOS 14.0, *) { try! await verifyMCPScreenshotExport() }
             checks += await ColorPaletteChecks.run(image: image())
             await verifySession()
             if let savedRecent { UserDefaults.standard.set(savedRecent, forKey: recentKey) }
@@ -38,6 +39,71 @@ enum InlineScreenshotChecks {
         }
         app.run()
         preconditionFailure("AppKit exited before regression checks completed")
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyMCPScreenshotExport() async throws {
+        let service = ScreenshotMCPService()
+        let id = try service.store(image())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let originalDirectory = AppSettings.shared.outputDirectory
+        AppSettings.shared.outputDirectory = directory
+        defer {
+            AppSettings.shared.outputDirectory = originalDirectory
+            try? FileManager.default.removeItem(at: directory)
+        }
+        func command(_ json: String) async throws -> [String: Any] {
+            let request = try JSONDecoder().decode(ScreenshotMCPRequest.self, from: Data(json.utf8))
+            return try await service.execute(request)
+        }
+        let annotation = try await command("""
+        {"method":"apply_annotations","asset_id":"\(id)","annotations":[
+          {"type":"cover","box":{"x":0.1,"y":0.1,"width":0.2,"height":0.2}},
+          {"type":"arrow","from":{"x":0.5,"y":0.4},"to":{"x":0.6,"y":0.2}},
+          {"type":"text","at":{"x":0.6,"y":0.5},"text":"Save","text_width":0.15},
+          {"type":"ellipse","box":{"x":0.35,"y":0.1,"width":0.2,"height":0.2},"filled":true},
+          {"type":"pen","points":[{"x":0.35,"y":0.35},{"x":0.40,"y":0.42},{"x":0.45,"y":0.35}]},
+          {"type":"number","at":{"x":0.55,"y":0.5}},
+          {"type":"mosaic","box":{"x":0.65,"y":0.35,"width":0.15,"height":0.15},"style":"blur"},
+          {"type":"magnifier","box":{"x":0.65,"y":0.55,"width":0.15,"height":0.15}}
+        ]}
+        """)
+        check(annotation["annotation_count"] as? Int == 8, "MCP accepts every drawing annotation as a batch")
+        let export = """
+        {"method":"export_screenshot","asset_id":"\(id)","filename":"fixture.png"}
+        """
+        let first = try await command(export)
+        let second = try await command(export)
+        let firstPath = first["path"] as! String
+        check(firstPath != second["path"] as? String, "MCP export never replaces an existing file")
+        let png = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: firstPath)))!
+        check(png.pixelsWide == 800 && png.pixelsHigh == 600, "MCP export retains the original image dimensions")
+        let covered = png.colorAt(x: 160, y: 120)!.usingColorSpace(.sRGB)!
+        let bottom = png.colorAt(x: 160, y: 480)!.usingColorSpace(.sRGB)!
+        check(covered.redComponent < 0.05 && covered.greenComponent < 0.05 && covered.blueComponent < 0.05 && covered.alphaComponent > 0.99,
+              "A top-left MCP cover renders opaque black in the intended part of the image")
+        check(bottom.blueComponent > 0.5, "The cover does not mark the corresponding area at the bottom")
+        let croppedID = try service.store(image())
+        _ = try await command("""
+        {"method":"apply_annotations","asset_id":"\(croppedID)","annotations":[
+          {"type":"crop","box":{"x":0.2,"y":0.2,"width":0.5,"height":0.5}},
+          {"type":"rectangle","box":{"x":0.3,"y":0.3,"width":0.1,"height":0.1}}
+        ]}
+        """)
+        let cropped = try await command("""
+        {"method":"export_screenshot","asset_id":"\(croppedID)","filename":"crop.png"}
+        """)
+        let cropPNG = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: cropped["path"] as! String)))!
+        check(cropPNG.pixelsWide == 400 && cropPNG.pixelsHigh == 300,
+              "MCP crop is applied to the final rendered screenshot")
+        service.clear()
+        do {
+            _ = try await command(export)
+            preconditionFailure("MCP disable must invalidate all in-memory assets")
+        } catch let error as ScreenshotMCPError {
+            check(error.code == "asset_missing", "MCP disable preserves exports and invalidates source asset IDs")
+        }
     }
 
     private static func verifySetting() {

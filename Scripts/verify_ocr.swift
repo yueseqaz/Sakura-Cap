@@ -27,6 +27,14 @@ struct VerifyOCR {
             case .failed(let error): fatalError("OCR failed: \(error)")
             }
         }
+        switch await OCR.recognizeLines(image) {
+        case .lines(let lines):
+            let line = lines.first { $0.text.contains("Hello Sakura 123") }!
+            precondition(line.bounds.minX < 0.10 && (0.35..<0.50).contains(line.bounds.minY),
+                         "OCR coordinates must be normalized to the top-left: \(line.bounds)")
+            precondition(line.bounds.width > 0.20 && line.bounds.maxX <= 1)
+        case .failed(let error): fatalError("OCR bounds failed: \(error)")
+        }
         switch await OCR.recognize(blank) {
         case .empty: break
         default: fatalError("Blank image must be empty, not a runtime failure")

@@ -71,8 +71,10 @@ enum WorkbenchChecks {
         try verifyOutputDirectory(in: directory)
         let audioURL = directory.appendingPathComponent("fixture.wav")
         try makeAudio(at: audioURL)
+        try await verifyShareAudioMix(audioURL: audioURL, directory: directory)
         try await verifyMiMo(audioURL: audioURL, directory: directory)
         try await verifyWatermark(audioURL: audioURL, directory: directory)
+        try await verifyMCPExports(source: directory.appendingPathComponent("source.mov"), directory: directory)
         print("Workbench / MiMo regressions passed: \(count) assertions")
         return count
     }
@@ -168,6 +170,40 @@ enum WorkbenchChecks {
                                       AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
         let file = try AVAudioFile(forWriting: url, settings: settings)
         try file.write(from: buffer)
+    }
+
+    private static func verifyShareAudioMix(audioURL: URL, directory: URL) async throws {
+        let asset = AVURLAsset(url: audioURL)
+        let source = try await asset.loadTracks(withMediaType: .audio)[0]
+        let composition = AVMutableComposition()
+        let first = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        let second = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        let half = CMTime(value: 1, timescale: 2)
+        let range = CMTimeRange(start: .zero, duration: half)
+        try first.insertTimeRange(range, of: source, at: .zero)
+        try second.insertTimeRange(range, of: source, at: half)
+        let muted = AVMutableAudioMixInputParameters(track: first)
+        muted.setVolume(0, at: .zero)
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [muted]
+        let url = directory.appendingPathComponent("mixed-share-audio.m4a")
+        let exportMix = try await WorkbenchEngine.prepareAudioForMP4(composition, mix: mix, temporaryURL: url)
+        check(exportMix == nil && composition.tracks(withMediaType: .audio).count == 1,
+              "MP4 export uses one audio track without applying the mix again")
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        check(format.sampleRate == 48_000 && format.channelCount == 2, "Mixdown uses 48 kHz stereo")
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+        func peak(at seconds: Double) throws -> Float {
+            file.framePosition = AVAudioFramePosition(seconds * format.sampleRate)
+            try file.read(into: buffer)
+            let samples = UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength))
+            return samples.map { abs($0) }.max() ?? 0
+        }
+        let firstPeak = try peak(at: 0.15)
+        let secondPeak = try peak(at: 0.65)
+        check(firstPeak < 0.01, "Mixdown respects the muted first track")
+        check(secondPeak > 0.05, "Audible content on the second track survives with its timing")
     }
 
     private static func response(audio: String, finishReason: String = "stop") throws -> Data {
@@ -277,6 +313,109 @@ enum WorkbenchChecks {
         input.markAsFinished()
         await writer.finishWriting()
         check(writer.status == .completed, "Video fixture must finish")
+    }
+
+    private static func verifyMCPExports(source: URL, directory: URL) async throws {
+        let sourceBytes = try Data(contentsOf: source)
+        func export(_ json: String) async throws -> URL {
+            let edit = try JSONDecoder().decode(WorkbenchMCPEdit.self, from: Data(json.utf8))
+            return try await WorkbenchMCPExport.export(edit, sourceURL: source, stagingDirectory: directory) { _, _, _ in
+                preconditionFailure("This fixture does not use annotations")
+            }
+        }
+
+        let clips = """
+            [{"start":1,"end":1.5},{"start":0,"end":0.5}]
+            """
+        let cue = """
+            [{"start":0.1,"end":0.5,"text":"MCP subtitle"}]
+            """
+        let mp4 = try await export("""
+            {"format":"mp4","clips":\(clips),"subtitles":\(cue)}
+            """)
+        let asset = AVURLAsset(url: mp4)
+        let duration = try await asset.load(.duration).seconds
+        check(abs(duration - 1) < 0.05, "MCP should render two reordered half-second clips")
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let active = try await generator.image(at: CMTime(seconds: 0.3, preferredTimescale: 600)).image
+        let inactive = try await generator.image(at: CMTime(seconds: 0.7, preferredTimescale: 600)).image
+        func brightPixels(_ image: CGImage) -> Int {
+            let rep = NSBitmapImageRep(cgImage: image)
+            return stride(from: 0, to: image.height, by: 2).reduce(0) { count, y in
+                count + stride(from: 0, to: image.width, by: 2).filter { x in
+                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                    return color.redComponent > 0.7 && color.greenComponent > 0.7 && color.blueComponent > 0.7
+                }.count
+            }
+        }
+        check(brightPixels(active) > brightPixels(inactive) + 20, "Subtitle-only MP4 must burn captions during the cue")
+
+        let frame = try await export(#"{"format":"frame"}"#)
+        let png = NSBitmapImageRep(data: try Data(contentsOf: frame))
+        check(png?.pixelsWide == 640 && png?.pixelsHigh == 360, "MCP PNG frames preserve video size")
+        let gif = try await export("""
+            {"format":"gif","clips":\(clips),"gifFPS":5,"maxDimension":96}
+            """)
+        let animation = NSBitmapImageRep(data: try Data(contentsOf: gif))
+        check(animation?.pixelsWide == 96 && animation?.pixelsHigh == 54, "MCP GIF must honor the exact size cap")
+        check((animation?.value(forProperty: .frameCount) as? Int ?? 0) > 1, "MCP GIF must contain multiple frames")
+        let srt = try await export("""
+            {"format":"srt","clips":\(clips),"subtitles":\(cue)}
+            """)
+        let captions = try String(contentsOf: srt, encoding: .utf8)
+        check(captions == "1\n00:00:00,100 --> 00:00:00,500\nMCP subtitle\n", "MCP SRT must use edited seconds")
+        if let voice = AVSpeechSynthesisVoice(language: "en-US") {
+            let voiceover = try await export("""
+                {"format":"mp4","voiceover":[{"start":0,"end":1.5,"text":"Hello","voiceID":"\(voice.identifier)"}]}
+                """)
+            let dubbed = AVURLAsset(url: voiceover)
+            let tracks = try await dubbed.loadTracks(withMediaType: .audio)
+            check(tracks.count == 1, "MCP voiceover adds a separate audio track to a silent video")
+        }
+        if #available(macOS 14.0, *) {
+            try await verifyMCPMediaService(source: source, directory: directory)
+        }
+        let sourceAfterExport = try Data(contentsOf: source)
+        check(sourceBytes == sourceAfterExport, "MCP rendering must preserve the source bytes")
+    }
+
+    @available(macOS 14.0, *)
+    private static func verifyMCPMediaService(source: URL, directory: URL) async throws {
+        let settings = AppSettings.shared
+        let savedDirectory = settings.outputDirectory
+        settings.outputDirectory = directory
+        defer { settings.outputDirectory = savedDirectory }
+        let service = ScreenshotMCPService()
+        func call(_ arguments: [String: Any]) async throws -> [String: Any] {
+            let data = try JSONSerialization.data(withJSONObject: arguments)
+            let request = try JSONDecoder().decode(ScreenshotMCPRequest.self, from: data)
+            return try await service.execute(request)
+        }
+        let second = directory.appendingPathComponent("second.mov")
+        try FileManager.default.copyItem(at: source, to: second)
+        let firstID = try await call(["method": "open_video", "filename": source.lastPathComponent])["video_id"] as! String
+        let secondID = try await call(["method": "open_video", "filename": second.lastPathComponent])["video_id"] as! String
+        let joined = try await call(["method": "join_videos", "segments": [
+            ["video_id": firstID, "start": 0.5, "end": 1.0],
+            ["video_id": secondID, "start": 0.0, "end": 1.0],
+        ]])
+        let joinedID = joined["video_id"] as! String
+        let metadata = try await call(["method": "inspect_video", "video_id": joinedID])
+        check(abs((metadata["duration_seconds"] as? Double ?? 0) - 1.5) < 0.05, "Joined output is registered on the edited timeline")
+        let gif = try await call(["method": "render_video", "video_id": joinedID,
+                                  "edit": ["format": "gif", "gifFPS": 4, "maxDimension": 96]])
+        check(gif["video_id"] == nil && FileManager.default.fileExists(atPath: gif["path"] as! String),
+              "GIF export must return a file without trying to register it as an editable video")
+        let link = directory.appendingPathComponent("link.mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        do {
+            _ = try await call(["method": "open_video", "filename": link.lastPathComponent])
+            preconditionFailure("A symlink must not register as video media")
+        } catch let error as ScreenshotMCPError {
+            check(error.code == "video_missing", "A symlink is rejected before it is opened")
+        }
     }
 
     private static func bluePixelCount(_ image: CGImage) -> Int {
