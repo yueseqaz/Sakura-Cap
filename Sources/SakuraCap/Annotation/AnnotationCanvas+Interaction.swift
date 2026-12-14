@@ -15,14 +15,18 @@ extension AnnotationCanvas {
         switch a.tool {
         case .pen, .select, .crop: return []
         case .text:
-            guard let point = a.points.first else { return [] }
-            let rect = textLayout(for: a.text, at: point, lineWidth: a.lineWidth,
-                                  textWidth: a.textWidth, fontSize: a.fontSize).rect
+            let rect = textVisualRect(for: a)
             return [CGPoint(x: rect.minX, y: rect.minY),
                     CGPoint(x: rect.maxX, y: rect.minY),
                     CGPoint(x: rect.maxX, y: rect.maxY),
                     CGPoint(x: rect.minX, y: rect.maxY)]
         case .number: return a.points.first.map { [$0] } ?? []
+        case .rectangle, .ellipse, .mosaic:
+            // 矩形类按四角给出控制点，四个方向都能缩放
+            guard a.points.count >= 2 else { return [] }
+            let r = imageRect(a.points[0], a.points[1])
+            return [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                    CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
         default: return a.points.count >= 2 ? [a.points[0], a.points[1]] : []
         }
     }
@@ -38,10 +42,7 @@ extension AnnotationCanvas {
             }
             return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY).insetBy(dx: -8, dy: -8)
         case .text:
-            guard let p = a.points.first else { return .zero }
-            return textLayout(for: a.text, at: p, lineWidth: a.lineWidth,
-                              textWidth: a.textWidth, fontSize: a.fontSize)
-                .rect.insetBy(dx: -4, dy: -4)
+            return textVisualRect(for: a).insetBy(dx: -4, dy: -4)
         case .number:
             guard let p = a.points.first else { return .zero }
             return CGRect(x: p.x - 20, y: p.y - 20, width: 40, height: 40)
@@ -455,6 +456,9 @@ extension AnnotationCanvas {
                 if annotations[index].tool == .text {
                     resizeTextAnnotation(at: index, handle: h, to: point)
                     onChange?()
+                } else if [.rectangle, .ellipse, .mosaic].contains(annotations[index].tool) {
+                    resizeShapeAnnotation(at: index, handle: h, to: point)
+                    onChange?()
                 } else if annotations[index].points.indices.contains(h) {
                     annotations[index].points[h] = annotations[index].tool == .magnifier
                         ? CGPoint(x: min(max(0, point.x), imageSize.width),
@@ -473,6 +477,23 @@ extension AnnotationCanvas {
             current = active
         }
         needsDisplay = true
+    }
+
+    /// 矩形类按角缩放：拖动的角跟随光标，对角保持不动。
+    private func resizeShapeAnnotation(at index: Int, handle: Int, to point: CGPoint) {
+        guard annotations.indices.contains(index), annotations[index].points.count >= 2,
+              (0..<4).contains(handle) else { return }
+        let rect = imageRect(annotations[index].points[0], annotations[index].points[1])
+        let fixed: CGPoint
+        switch handle {
+        case 0: fixed = CGPoint(x: rect.maxX, y: rect.maxY)   // 拖左上，锚右下
+        case 1: fixed = CGPoint(x: rect.minX, y: rect.maxY)   // 拖右上，锚左下
+        case 2: fixed = CGPoint(x: rect.minX, y: rect.minY)   // 拖右下，锚左上
+        default: fixed = CGPoint(x: rect.maxX, y: rect.minY)  // 拖左下，锚右上
+        }
+        let clamped = CGPoint(x: min(max(0, point.x), imageSize.width),
+                              y: min(max(0, point.y), imageSize.height))
+        annotations[index].points = [fixed, clamped]
     }
 
     private func textResizeStart(at index: Int, handle: Int) -> TextResizeStart? {
@@ -625,6 +646,20 @@ extension AnnotationCanvas {
         // descenders from being clipped at the text box edge.
         return CGSize(width: max(1, ceil(measured.width)),
                       height: max(1, ceil(measured.height) + textVerticalPadding))
+    }
+
+    /// 文字实际占用的矩形：宽度取最宽一行，而不是文本框的折行宽度。
+    /// 绘制仍用完整的文本框宽度，避免 AppKit 重新折行。
+    private func textVisualRect(for a: Annotation) -> CGRect {
+        guard let point = a.points.first else { return .zero }
+        let layout = textLayout(for: a.text, at: point, lineWidth: a.lineWidth,
+                                textWidth: a.textWidth, fontSize: a.fontSize)
+        let scale = max(displayScale, 0.01)
+        let imageFont = NSFont.systemFont(ofSize: layout.font.pointSize / scale, weight: .bold)
+        let measured = measuredTextSize(a.text, font: imageFont, width: max(1, layout.rect.width))
+        return CGRect(origin: layout.rect.origin,
+                      size: CGSize(width: min(layout.rect.width, max(1, measured.width)),
+                                   height: min(layout.rect.height, max(1, measured.height))))
     }
 
     private func textMetrics(for text: String, lineWidth: CGFloat, textWidth: CGFloat) -> (fontSize: CGFloat, size: CGSize) {

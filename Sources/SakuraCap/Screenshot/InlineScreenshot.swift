@@ -498,8 +498,9 @@ final class InlineScreenshotController: NSObject {
         fontSizeLabel?.isHidden = !text
         fontSizeSlider?.isHidden = !text
         fontSizeValue?.isHidden = !text
-        widthSlider?.isHidden = text
-        widthLabel?.isHidden = text
+        let filledShape = shape && (canvas?.selectedAnnotation?.isFilled ?? canvas?.shapeFilled ?? false)
+        widthSlider?.isHidden = text || filledShape
+        widthLabel?.isHidden = text || filledShape
         widthSlider?.doubleValue = Double(canvas?.selectedAnnotation?.lineWidth ?? canvas?.lineWidth ?? 4)
         let fontSize = canvas?.currentTextFontSize ?? 28
         fontSizeSlider?.doubleValue = fontSize.rounded()

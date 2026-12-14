@@ -449,7 +449,9 @@ final class ScreenAnnotationController: NSObject {
             shapeFillSegment?.selectedSegment = (editingCanvas()?.selectedAnnotation?.isFilled
                                                   ?? editingCanvas()?.shapeFilled ?? false) ? 1 : 0
         }
-        widthControls?.isHidden = mosaic || text
+        let filledShape = shape && (editingCanvas()?.selectedAnnotation?.isFilled
+                                    ?? editingCanvas()?.shapeFilled ?? false)
+        widthControls?.isHidden = mosaic || text || filledShape
         fontSizeLabel?.superview?.isHidden = !text
         mosaicSegment?.isEnabled = !passingThrough
         mosaicSlider?.isEnabled = !passingThrough
