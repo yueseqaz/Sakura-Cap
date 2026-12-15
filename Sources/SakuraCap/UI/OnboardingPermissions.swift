@@ -44,7 +44,9 @@ final class OnboardingPermissionCenter: ObservableObject {
         }
 
         var isRequired: Bool { self == .screenRecording }
-        var supportsDragGuide: Bool { self == .screenRecording || self == .accessibility }
+        var supportsDragGuide: Bool {
+            self == .screenRecording || self == .inputMonitoring || self == .accessibility
+        }
 
         func openSettings() {
             switch self {
@@ -141,7 +143,8 @@ final class OnboardingPermissionCenter: ObservableObject {
         }
         let inputPreflight = PermissionCenter.inputMonitoringGranted()
         if inputPreflight { nowGranted.insert(.inputMonitoring) }
-        if PermissionCenter.accessibilityGranted() { nowGranted.insert(.accessibility) }
+        let accessibilityPreflight = PermissionCenter.accessibilityGranted()
+        if accessibilityPreflight { nowGranted.insert(.accessibility) }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: nowGranted.insert(.camera)
         case .denied, .restricted: nowDenied.insert(.camera)
@@ -150,18 +153,36 @@ final class OnboardingPermissionCenter: ObservableObject {
 
         // 当前进程读不到新授权，但磁盘上已经开了：起一个子进程重新读 TCC，
         // 读到了就说明「已授权，需要重启应用才生效」。
+        // 已判定需要重启的权限在重启前继续视为已授权，避免下一轮轮询又把它刷掉。
         var relaunchNow: Set<Kind> = []
-        if !screenPreflight, waiting.contains(.screenRecording), await probeGranted("--check-screen-capture-granted") {
-            nowGranted.insert(.screenRecording)
-            relaunchNow.insert(.screenRecording)
+        if !screenPreflight {
+            if needsRelaunch.contains(.screenRecording) {
+                nowGranted.insert(.screenRecording)
+            } else if waiting.contains(.screenRecording), await probeGranted("--check-screen-capture-granted") {
+                nowGranted.insert(.screenRecording)
+                relaunchNow.insert(.screenRecording)
+            }
         }
-        if !inputPreflight, waiting.contains(.inputMonitoring), await probeGranted("--check-input-monitoring-granted") {
-            nowGranted.insert(.inputMonitoring)
-            relaunchNow.insert(.inputMonitoring)
+        if !inputPreflight {
+            if needsRelaunch.contains(.inputMonitoring) {
+                nowGranted.insert(.inputMonitoring)
+            } else if waiting.contains(.inputMonitoring), await probeGranted("--check-input-monitoring-granted") {
+                nowGranted.insert(.inputMonitoring)
+                relaunchNow.insert(.inputMonitoring)
+            }
+        }
+        if !accessibilityPreflight {
+            if needsRelaunch.contains(.accessibility) {
+                nowGranted.insert(.accessibility)
+            } else if waiting.contains(.accessibility), await probeGranted("--check-accessibility-granted") {
+                nowGranted.insert(.accessibility)
+                relaunchNow.insert(.accessibility)
+            }
         }
 
         if screenPreflight { needsRelaunch.remove(.screenRecording) }
         if inputPreflight { needsRelaunch.remove(.inputMonitoring) }
+        if accessibilityPreflight { needsRelaunch.remove(.accessibility) }
         if !relaunchNow.isDisjoint(with: waiting) {
             needsRelaunch.formUnion(relaunchNow.intersection(waiting))
         }

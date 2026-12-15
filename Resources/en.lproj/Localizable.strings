@@ -894,6 +894,7 @@
 "等待中" = "Waiting";
 "系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「屏幕录制」列表即可授权。" = "System Settings is open. Drag the Sakura-Cap icon on the left into the Screen Recording list to grant access.";
 "系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「辅助功能」列表即可授权。" = "System Settings is open. Drag the Sakura-Cap icon on the left into the Accessibility list to grant access.";
+"系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「输入监控」列表即可授权。" = "System Settings is open. Drag the Sakura-Cap icon on the left into the Input Monitoring list to grant access.";
 "请在系统设置中打开 Sakura-Cap 的开关" = "Turn on Sakura-Cap in System Settings";
 "跳过" = "Skip";
 "鼠标点击标记与键盘按键显示需要。" = "Needed for click markers and keyboard key display.";

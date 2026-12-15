@@ -7,6 +7,9 @@ if CommandLine.arguments.contains("--check-screen-capture-granted") {
 if CommandLine.arguments.contains("--check-input-monitoring-granted") {
     exit(CGPreflightListenEventAccess() ? 0 : 1)
 }
+if CommandLine.arguments.contains("--check-accessibility-granted") {
+    exit(CGPreflightPostEventAccess() ? 0 : 1)
+}
 
 // MCP stdio 模式：由主程序直接提供本地 MCP 协议（工具清单在 app 内，调用转发给运行中的实例）。
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--mcp" {

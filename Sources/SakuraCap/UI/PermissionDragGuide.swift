@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 CGWindowListCopyWindowInfo（定位系统设置窗口，无需屏幕权限）与 NSDraggingSource。
-// [OUTPUT]: 提供 PermissionDragGuide：屏幕录制 / 辅助功能授权时的可拖拽浮窗。
+// [OUTPUT]: 提供 PermissionDragGuide：屏幕录制 / 输入监控 / 辅助功能授权时的可拖拽浮窗。
 // [POS]: 引导权限步骤的辅助浮窗，贴在系统设置窗口下方，整块浮窗就是可拖出的 App 包。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
@@ -119,9 +119,15 @@ final class PermissionDragGuide {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.sharingType = .readOnly
 
-        let message = kind == .accessibility
-            ? L("系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「辅助功能」列表即可授权。")
-            : L("系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「屏幕录制」列表即可授权。")
+        let message: String
+        switch kind {
+        case .accessibility:
+            message = L("系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「辅助功能」列表即可授权。")
+        case .inputMonitoring:
+            message = L("系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「输入监控」列表即可授权。")
+        default:
+            message = L("系统设置已打开。把左侧的 Sakura-Cap 图标直接拖进「屏幕录制」列表即可授权。")
+        }
         let content = NSHostingView(rootView: PermissionDragGuideContent(message: message))
         let dragView = AppBundleDragView(frame: NSRect(origin: .zero, size: Self.panelSize))
         content.frame = dragView.bounds
