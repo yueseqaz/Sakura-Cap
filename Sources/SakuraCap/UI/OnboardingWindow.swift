@@ -13,6 +13,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private var window: OnboardingWindow?
     private var model: OnboardingFlowModel?
+    private var isTerminatingForRelaunch = false
+
+    /// 重启前调用：随后的窗口关闭不应把引导标记为已完成。
+    func prepareForTermination() {
+        isTerminatingForRelaunch = true
+    }
 
     func show() {
         NSApp.setActivationPolicy(.regular)
@@ -27,7 +33,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             self.model = model
             self.window = window
         }
-        model?.restart()
+        model?.prepareForShow()
         guard let window else { return }
         window.center()
         window.alphaValue = 0
@@ -61,11 +67,31 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     /// 关掉即视为已看过，避免每次启动都弹（菜单里仍可重新打开）。
     func windowWillClose(_ notification: Notification) {
+        if isTerminatingForRelaunch {
+            isTerminatingForRelaunch = false
+            model?.permissions.stop()
+            model = nil
+            window = nil
+            return
+        }
         AppSettings.shared.hasCompletedOnboarding = true
+        AppSettings.shared.onboardingScreen = ""
+        AppSettings.shared.onboardingSkippedPermissions = []
         model?.permissions.stop()
         model = nil
         window = nil
         restoreActivationPolicy(excluding: notification.object as? NSWindow)
+    }
+
+    /// 退出并重新打开当前应用（用于需要重启才生效的授权）。
+    func relaunch() {
+        let bundlePath = Bundle.main.bundleURL.path
+        prepareForTermination()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 1; open -n \(bundlePath.quotedForShell)"]
+        try? process.run()
+        NSApp.terminate(nil)
     }
 
     private func restoreActivationPolicy(excluding closing: NSWindow? = nil) {
@@ -114,6 +140,18 @@ final class OnboardingFlowModel: ObservableObject {
     let permissions = OnboardingPermissionCenter()
     var onFinish: (() -> Void)?
 
+    init() {
+        let skipped = AppSettings.shared.onboardingSkippedPermissions
+            .compactMap(OnboardingPermissionCenter.Kind.init(rawValue:))
+        permissions.restoreSkipped(Set(skipped))
+        permissions.onSkippedChanged = { kinds in
+            AppSettings.shared.onboardingSkippedPermissions = kinds.map(\.rawValue).sorted()
+        }
+        permissions.onRelaunchRequested = { [weak self] in
+            self?.relaunch()
+        }
+    }
+
     private var order: Int {
         switch screen {
         case .splash: return 0
@@ -122,10 +160,19 @@ final class OnboardingFlowModel: ObservableObject {
         }
     }
 
-    func restart() {
+    /// 展示时恢复上次进度：未完成引导时，重启后直接回到权限页/完成页。
+    func prepareForShow() {
         direction = 1
         doNotShowAgain = false
-        screen = .splash
+        guard !AppSettings.shared.hasCompletedOnboarding else {
+            screen = .splash
+            return
+        }
+        switch AppSettings.shared.onboardingScreen {
+        case "permissions": screen = .permissions
+        case "tips": screen = .tips
+        default: screen = .splash
+        }
     }
 
     func continueFromSplash() {
@@ -146,11 +193,29 @@ final class OnboardingFlowModel: ObservableObject {
         }
         direction = targetOrder > order ? 1 : -1
         screen = target
+        switch target {
+        case .splash: AppSettings.shared.onboardingScreen = ""
+        case .permissions: AppSettings.shared.onboardingScreen = "permissions"
+        case .tips: AppSettings.shared.onboardingScreen = "tips"
+        }
     }
 
     func finish() {
+        AppSettings.shared.hasCompletedOnboarding = true
+        AppSettings.shared.onboardingScreen = ""
+        AppSettings.shared.onboardingSkippedPermissions = []
         onFinish?()
     }
+
+    /// 需要重启生效的授权：保存进度、拉起新实例后退出当前实例。
+    func relaunch() {
+        AppSettings.shared.onboardingScreen = "permissions"
+        OnboardingWindowController.shared.relaunch()
+    }
+}
+
+private extension String {
+    var quotedForShell: String { "\"\(replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\"" }
 }
 
 // MARK: - 根视图
@@ -266,7 +331,7 @@ struct OnboardingSplashView: View {
                         .padding(.top, 4)
                 }
                 .opacity(phase.value == .button ? 1 : 0)
-                .offset(y: shifted ? -16 : 0)
+                .padding(.top, 6)
 
                 Spacer()
             }
@@ -310,52 +375,97 @@ struct OnboardingTipsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var entrance = OnboardingEntranceState()
 
+    private struct Feature {
+        let icon: LucideIcon
+        let title: String
+        let detail: String
+    }
+
+    private var features: [Feature] {
+        [
+            Feature(icon: .circleDot, title: L("录制"), detail: L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。")),
+            Feature(icon: .camera, title: L("截图"), detail: L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。")),
+            Feature(icon: .penTool, title: L("标注与裁剪"), detail: L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。")),
+            Feature(icon: .keyboard, title: L("快捷键"), detail: L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。")),
+        ]
+    }
+
+    private let columns = [GridItem(.fixed(310), spacing: 14), GridItem(.fixed(310), spacing: 14)]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(L("开始使用"))
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
-                .entrance(0, appeared: entrance.appeared, reduceMotion: reduceMotion)
-            tipRow(.circleDot, L("录制"), L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。"))
-                .entrance(1, appeared: entrance.appeared, reduceMotion: reduceMotion)
-            tipRow(.camera, L("截图"), L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。"))
-                .entrance(2, appeared: entrance.appeared, reduceMotion: reduceMotion)
-            tipRow(.penTool, L("标注与裁剪"), L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。"))
-                .entrance(3, appeared: entrance.appeared, reduceMotion: reduceMotion)
-            tipRow(.keyboard, L("快捷键"), L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。"))
-                .entrance(4, appeared: entrance.appeared, reduceMotion: reduceMotion)
+        VStack(spacing: 18) {
+            ZStack {
+                Circle().fill(Color.green.opacity(0.14)).frame(width: 72, height: 72)
+                LucideImage(.check, size: 30).foregroundStyle(.green)
+            }
+            .entrance(0, appeared: entrance.appeared, reduceMotion: reduceMotion)
+
+            VStack(spacing: 6) {
+                Text(L("开始使用"))
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
+                Text(L("权限已经设置完成，这些是日常会用到的主要入口。"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                    .multilineTextAlignment(.center)
+            }
+            .entrance(1, appeared: entrance.appeared, reduceMotion: reduceMotion)
+
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(features.indices, id: \.self) { index in
+                    featureCard(features[index])
+                        .entrance(index + 2, appeared: entrance.appeared, reduceMotion: reduceMotion)
+                }
+            }
+            .padding(.top, 4)
+
             Text(L("随时可点菜单栏图标开始；也可以从「设置」窗口底部重新打开本引导或检查更新。"))
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .entrance(5, appeared: entrance.appeared, reduceMotion: reduceMotion)
-            Spacer(minLength: 0)
+                .entrance(6, appeared: entrance.appeared, reduceMotion: reduceMotion)
         }
-        .padding(.horizontal, 44)
-        .padding(.top, 40)
-        .padding(.bottom, 70)
-        .frame(maxWidth: 620, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(width: 660)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 24)
+        .padding(.bottom, 56)
         .onAppear {
             withAnimation(.easeOut(duration: 0.35)) { entrance.appeared = true }
         }
     }
 
-    private func tipRow(_ icon: LucideIcon, _ title: String, _ detail: String) -> some View {
+    private func featureCard(_ feature: Feature) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            LucideImage(icon, size: 16)
-                .foregroundStyle(.pink)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.pink.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                LucideImage(feature.icon, size: 16)
+                    .foregroundStyle(.pink)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(feature.title)
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
-                Text(detail)
-                    .font(.system(size: 12))
+                Text(feature.detail)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(14)
+        .frame(width: 310, height: 96, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(SettingsAppearance.color(SettingsAppearance.border), lineWidth: 0.5)
+                )
+        )
     }
 }
 

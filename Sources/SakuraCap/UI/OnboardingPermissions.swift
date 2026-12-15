@@ -72,6 +72,15 @@ final class OnboardingPermissionCenter: ObservableObject {
     private var pollTimer: Timer?
     private var advanceTask: Task<Void, Never>?
     private var didLoad = false
+    /// 跳过集合变化时回调（用于持久化，重启后保留）
+    var onSkippedChanged: ((Set<Kind>) -> Void)?
+    /// 授权后需要重启才能生效时由视图调用
+    var onRelaunchRequested: (() -> Void)?
+
+    func restoreSkipped(_ kinds: Set<Kind>) {
+        guard !kinds.isEmpty else { return }
+        skipped = kinds
+    }
 
     static let advanceDelay: Duration = .milliseconds(1100)
     static let pollInterval: TimeInterval = 1.5
@@ -142,7 +151,10 @@ final class OnboardingPermissionCenter: ObservableObject {
         if granted != nowGranted { granted = nowGranted }
         guard !newlyGranted.isEmpty else { return }
         waiting.subtract(newlyGranted)
-        skipped.subtract(newlyGranted)
+        if !skipped.isDisjoint(with: newlyGranted) {
+            skipped.subtract(newlyGranted)
+            onSkippedChanged?(skipped)
+        }
         if let guided = PermissionDragGuide.shared.kind, newlyGranted.contains(guided) {
             PermissionDragGuide.shared.stop()
         }
@@ -197,6 +209,7 @@ final class OnboardingPermissionCenter: ObservableObject {
 
     func skip(_ kind: Kind) {
         skipped.insert(kind)
+        onSkippedChanged?(skipped)
         waiting.remove(kind)
         if PermissionDragGuide.shared.kind == kind {
             PermissionDragGuide.shared.stop()
@@ -465,6 +478,23 @@ private struct PermissionStage: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 340)
+                if kind == .screenRecording, center.screenNeedsRelaunch {
+                    Button {
+                        center.onRelaunchRequested?()
+                    } label: {
+                        Text(L("退出并重新打开"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(SettingsAppearance.color(SettingsAppearance.focus)))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.defaultAction)
+                    Text(L("重启后会自动回到这一页"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                }
             } else {
                 Text(status == .waiting ? L("请在系统设置中打开 Sakura-Cap 的开关") : kind.title)
                     .font(.system(size: 17, weight: .semibold))

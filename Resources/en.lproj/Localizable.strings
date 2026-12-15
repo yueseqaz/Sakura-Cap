@@ -899,6 +899,9 @@
 "鼠标点击标记与键盘按键显示需要。" = "Needed for click markers and keyboard key display.";
 "未开启" = "Off";
 "已开启" = "On";
+"退出并重新打开" = "Quit and Reopen";
+"重启后会自动回到这一页" = "Returns to this page after relaunch";
+"权限已经设置完成，这些是日常会用到的主要入口。" = "Permissions are set. These are the main entry points you'll use every day.";
 "把 command 与 args 填到任意 stdio 客户端" = "Fill command and args into any stdio client";
 "复制配置" = "Copy Config";
 "在终端运行命令" = "Run this command in a terminal";
