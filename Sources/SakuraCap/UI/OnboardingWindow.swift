@@ -1,316 +1,522 @@
-// [INPUT]: 依赖权限状态、应用设置与 LucideImage。
-// [OUTPUT]: 提供欢迎窗口、权限引导和使用提示。
-// [POS]: UI 的首次启动引导，复用系统授权入口。
+// [INPUT]: 依赖权限中心、应用设置、LucideImage 与 SettingsAppearance。
+// [OUTPUT]: 提供开屏窗口、三拍入场动画、权限步骤与完成页。
+// [POS]: 首次启动的完整引导流程：开屏 → 权限（自动前进）→ 开始使用。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import SwiftUI
-import AVFoundation
 
-/// 首次启动的欢迎 / 引导窗口：欢迎 → 权限 → 使用提示。
-/// 之后可从菜单「欢迎使用…」再次打开（也方便回来复查权限状态）。
+/// 开屏 + 引导窗口：约 85% 屏幕（最大 1080×720），带红绿灯的普通窗口。
+/// 展示期间显示在 Cmd+Tab 中，关闭后退回菜单栏模式。
 @MainActor
-final class OnboardingWindowController {
+final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let shared = OnboardingWindowController()
 
-    private var window: NSWindow?
-    private var model: OnboardingViewModel?
-    private var timer: Timer?
-    private var activeObserver: NSObjectProtocol?
+    private var window: OnboardingWindow?
+    private var model: OnboardingFlowModel?
+    private var isAppTerminating = false
+    private var terminateObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        // 退出应用（含系统设置的「退出并重新打开」与 ⌘Q）触发的关窗不算完成引导
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.isAppTerminating = true }
+        }
+    }
 
     func show() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if window == nil {
-            let model = OnboardingViewModel()
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 480),
-                                  styleMask: [.titled, .closable],
-                                  backing: .buffered, defer: false)
-            window.title = L("欢迎使用 Sakura-Cap")
-            WindowPresentation.configure(window, allowsPinning: false)
-            window.isReleasedWhenClosed = false
+            let model = OnboardingFlowModel()
+            model.onFinish = { [weak self] in self?.dismiss() }
+            let window = OnboardingWindow()
+            window.delegate = self
             window.sharingType = .readOnly
-            window.contentView = NSHostingView(rootView: OnboardingView(model: model))
-            model.onFinish = { [weak self] in
-                guard let win = self?.window else { return }
-                Motion.fadeOutWindow(win, duration: Motion.fast, close: true)
-            }
-            window.center()
+            window.contentView = NSHostingView(rootView: OnboardingRootView(model: model))
             self.model = model
             self.window = window
-            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
-                                                   object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    // 关掉即视为已看过，避免每次启动都弹（菜单里仍可重新打开）
-                    AppSettings.shared.hasCompletedOnboarding = true
-                    self?.stopPolling()
-                }
-            }
-            activeObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.model?.refreshPermissions() }
-            }
         }
-        model?.direction = 1
-        model?.page = 0
-        model?.refreshPermissions()
-        startPolling()
-        if let window {
-            Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
+        model?.prepareForShow()
+        guard let window else { return }
+        window.center()
+        window.alphaValue = 0
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.45
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
         }
     }
 
-    /// 仅在停留在权限页且应用在前台时轻轮询，避免后台空转
-    private func startPolling() {
-        stopPolling()
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+    private func dismiss() {
+        guard let window else { return }
+        AppSettings.shared.hasCompletedOnboarding = true
+        model?.permissions.stop()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            window.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, NSApp.isActive, self.model?.page == 1 else { return }
-                self.model?.refreshPermissions()
+                window.orderOut(nil)
+                window.close()
+                self?.window = nil
+                self?.model = nil
+                self?.restoreActivationPolicy()
             }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        })
     }
 
-    private func stopPolling() {
-        timer?.invalidate()
-        timer = nil
+    /// 关掉即视为已看过，避免每次启动都弹（菜单里仍可重新打开）。
+    func windowWillClose(_ notification: Notification) {
+        if isAppTerminating {
+            model?.permissions.stop()
+            model = nil
+            window = nil
+            return
+        }
+        AppSettings.shared.hasCompletedOnboarding = true
+        AppSettings.shared.onboardingScreen = ""
+        AppSettings.shared.onboardingSkippedPermissions = []
+        model?.permissions.stop()
+        model = nil
+        window = nil
+        restoreActivationPolicy(excluding: notification.object as? NSWindow)
+    }
+
+    /// 退出并重新打开当前应用（用于需要重启才生效的授权）。
+    func relaunch() {
+        let bundlePath = Bundle.main.bundleURL.path
+        isAppTerminating = true
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 1; open -n \(bundlePath.quotedForShell)"]
+        try? process.run()
+        NSApp.terminate(nil)
+    }
+
+    private func restoreActivationPolicy(excluding closing: NSWindow? = nil) {
+        let hasOtherNormalWindow = NSApp.windows.contains {
+            $0 !== closing && $0.isVisible && $0.level == .normal
+        }
+        if !hasOtherNormalWindow {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
 
-@MainActor
-final class OnboardingViewModel: ObservableObject {
-    @Published var page = 0
-    @Published var direction: Int = 1
-    @Published var screenGranted = false
-    @Published var micGranted = false
-    @Published var inputGranted = false
-    @Published var accessibilityGranted = false
-    @Published var cameraGranted = false
+final class OnboardingWindow: NSWindow {
+    init() {
+        let visible = NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = NSSize(width: min(visible.width * 0.85, 1080), height: min(visible.height * 0.85, 720))
+        let origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
+        super.init(contentRect: NSRect(origin: origin, size: size),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                   backing: .buffered, defer: false)
+        titlebarAppearsTransparent = true
+        titleVisibility = .hidden
+        backgroundColor = .windowBackgroundColor
+        isOpaque = true
+        isReleasedWhenClosed = false
+        minSize = NSSize(width: 760, height: 540)
+        animationBehavior = .none
+    }
 
-    let pages = 3
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+// MARK: - 流程模型
+
+@MainActor
+final class OnboardingFlowModel: ObservableObject {
+    enum Screen: Equatable { case splash, permissions, tips }
+    static let steps: [Screen] = [.permissions, .tips]
+
+    @Published var screen: Screen = .splash
+    @Published var direction: Int = 1
+    @Published var doNotShowAgain = false
+    let permissions = OnboardingPermissionCenter()
     var onFinish: (() -> Void)?
 
-    init() { refreshPermissions() }
-
-    func refreshPermissions() {
-        screenGranted = PermissionCenter.screenCaptureGranted()
-        micGranted = AVCaptureDevice.authorizationStatus(for: .audio) != .denied
-        inputGranted = PermissionCenter.inputMonitoringGranted()
-        accessibilityGranted = PermissionCenter.accessibilityGranted()
-        cameraGranted = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-    }
-
-    func goTo(_ target: Int) {
-        let clamped = max(0, min(pages - 1, target))
-        guard clamped != page else { return }
-        direction = clamped > page ? 1 : -1
-        page = clamped
-    }
-
-    func next() {
-        if page < pages - 1 {
-            direction = 1
-            page += 1
-        } else {
-            finish()
+    init() {
+        let skipped = AppSettings.shared.onboardingSkippedPermissions
+            .compactMap(OnboardingPermissionCenter.Kind.init(rawValue:))
+        permissions.restoreSkipped(Set(skipped))
+        permissions.onSkippedChanged = { kinds in
+            AppSettings.shared.onboardingSkippedPermissions = kinds.map(\.rawValue).sorted()
+        }
+        permissions.onRelaunchRequested = { [weak self] in
+            self?.relaunch()
         }
     }
 
-    func back() {
-        if page > 0 {
-            direction = -1
-            page -= 1
+    private var order: Int {
+        switch screen {
+        case .splash: return 0
+        case .permissions: return 1
+        case .tips: return 2
+        }
+    }
+
+    /// 展示时恢复上次进度：未完成引导时，重启后直接回到权限页/完成页。
+    func prepareForShow() {
+        direction = 1
+        doNotShowAgain = false
+        guard !AppSettings.shared.hasCompletedOnboarding else {
+            screen = .splash
+            return
+        }
+        switch AppSettings.shared.onboardingScreen {
+        case "permissions": screen = .permissions
+        case "tips": screen = .tips
+        default: screen = .splash
+        }
+    }
+
+    func continueFromSplash() {
+        if doNotShowAgain {
+            finish()
+        } else {
+            go(.permissions)
+        }
+    }
+
+    func go(_ target: Screen) {
+        guard target != screen else { return }
+        let targetOrder: Int
+        switch target {
+        case .splash: targetOrder = 0
+        case .permissions: targetOrder = 1
+        case .tips: targetOrder = 2
+        }
+        direction = targetOrder > order ? 1 : -1
+        screen = target
+        switch target {
+        case .splash: AppSettings.shared.onboardingScreen = ""
+        case .permissions: AppSettings.shared.onboardingScreen = "permissions"
+        case .tips: AppSettings.shared.onboardingScreen = "tips"
         }
     }
 
     func finish() {
         AppSettings.shared.hasCompletedOnboarding = true
+        AppSettings.shared.onboardingScreen = ""
+        AppSettings.shared.onboardingSkippedPermissions = []
         onFinish?()
+    }
+
+    /// 需要重启生效的授权：保存进度、拉起新实例后退出当前实例。
+    func relaunch() {
+        AppSettings.shared.onboardingScreen = "permissions"
+        OnboardingWindowController.shared.relaunch()
     }
 }
 
-struct OnboardingView: View {
-    @ObservedObject var model: OnboardingViewModel
+private extension String {
+    var quotedForShell: String { "\"\(replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\"" }
+}
+
+// MARK: - 根视图
+
+struct OnboardingRootView: View {
+    @ObservedObject var model: OnboardingFlowModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
+            OnboardingBackdrop()
             Group {
-                switch model.page {
-                case 0: welcome
-                case 1: permissions
-                default: tips
+                switch model.screen {
+                case .splash:
+                    OnboardingSplashView(model: model)
+                case .permissions:
+                    OnboardingPermissionsView(center: model.permissions)
+                case .tips:
+                    OnboardingTipsView()
                 }
             }
-            .id(model.page)
+            .id(model.screen)
             .transition(pageTransition)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-
-            Divider()
-            footer
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 480, height: 480)
-        .animation(Motion.snappy(reduceMotion), value: model.page)
+        .overlay(alignment: .bottom) {
+            if model.screen != .splash {
+                OnboardingFooter(model: model, permissions: model.permissions)
+            }
+        }
+        .animation(Motion.snappy(reduceMotion), value: model.screen)
     }
 
     private var pageTransition: AnyTransition {
         if reduceMotion { return .opacity }
-        let insertionEdge: Edge = model.direction >= 0 ? .trailing : .leading
-        let removalEdge: Edge = model.direction >= 0 ? .leading : .trailing
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
-        )
+        let insertion: Edge = model.direction >= 0 ? .trailing : .leading
+        let removal: Edge = model.direction >= 0 ? .leading : .trailing
+        return .asymmetric(insertion: .move(edge: insertion).combined(with: .opacity),
+                           removal: .move(edge: removal).combined(with: .opacity))
     }
+}
 
-    // MARK: - 欢迎
-
-    private var welcome: some View {
-        VStack(spacing: 14) {
-            Spacer(minLength: 8)
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().frame(width: 96, height: 96)
-            Text("Sakura-Cap").font(.largeTitle).fontWeight(.semibold)
-            Text(String(format: L("版本 %@"), AppInfo.version))
-                .font(.caption).foregroundStyle(.secondary)
-            Text(L("菜单栏常驻的极简 Mac 录屏 / 截图 / 标注工具。"))
-                .font(.callout)
-            Text(L("点一下菜单栏图标，就能录制屏幕、截图、OCR 取字、滚动截屏；录完还能裁剪，截图还能标注。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 24)
-            HStack(spacing: 6) {
-                LucideImage(.aperture).foregroundStyle(.pink)
-                Text(L("图标常驻菜单栏右侧，随时可点。")).font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.top, 2)
-            Spacer(minLength: 8)
+struct OnboardingBackdrop: View {
+    var body: some View {
+        ZStack {
+            SettingsAppearance.color(SettingsAppearance.sidebar)
+            LinearGradient(colors: [Color.pink.opacity(0.10), Color.clear, Color.orange.opacity(0.06)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        .frame(maxWidth: .infinity)
-        .padding(28)
+        .ignoresSafeArea()
     }
+}
 
-    // MARK: - 权限
+// MARK: - 开屏
 
-    private var permissions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(L("授予权限")).font(.title3).fontWeight(.semibold)
-            Text(L("「屏幕录制」是必需权限；其余三项按需开启，缺失只影响对应功能。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+struct OnboardingSplashView: View {
+    enum Phase { case idle, logo, content, button }
 
-            permissionRow(L("屏幕录制"), required: true, granted: model.screenGranted,
-                          detail: L("录制与截图需要。")) { PermissionCenter.openScreenCaptureSettings() }
-            permissionRow(L("麦克风"), required: false, granted: model.micGranted,
-                          detail: L("录制麦克风声音需要。")) { PermissionCenter.openMicrophoneSettings() }
-            permissionRow(L("输入监控"), required: false, granted: model.inputGranted,
-                          detail: L("鼠标点击标记 / 键盘按键显示需要。")) { PermissionCenter.openInputMonitoringSettings() }
-            permissionRow(L("辅助功能"), required: false, granted: model.accessibilityGranted,
-                          detail: L("长截图自动滚动需要。")) { PermissionCenter.authorizeAccessibility() }
-            permissionRow(L("摄像头"), required: false, granted: model.cameraGranted,
-                          detail: L("摄像头画中画需要。")) { PermissionCenter.openCameraSettings() }
+    @ObservedObject var model: OnboardingFlowModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var phase = OnboardingSplashPhase()
 
-            Text(L("在系统设置里授权后回到这里，状态会自动刷新。屏幕录制可能需要重启 App 才生效。"))
-                .font(.caption2).foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(24)
-    }
+    private var shifted: Bool { phase.value == .content || phase.value == .button }
 
-    private func permissionRow(_ name: String, required: Bool, granted: Bool,
-                               detail: String, action: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            LucideImage(granted ? .circleCheck : (required ? .triangleAlert : .circleDashed))
-                .foregroundStyle(granted ? Color.green : (required ? Color.orange : Color.secondary))
-                .symbolReplaceTransition(reduceMotion: reduceMotion)
-                .animation(Motion.quick(reduceMotion), value: granted)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(name).font(.callout).fontWeight(.medium)
-                    if required {
-                        Text(L("必需"))
-                            .font(.caption2)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.orange.opacity(0.18)))
-                            .foregroundStyle(.orange)
-                    }
+    var body: some View {
+        ZStack {
+            VStack(spacing: 14) {
+                Spacer()
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 104, height: 104)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 16, x: 0, y: 4)
+                    .opacity(phase.value == .idle ? 0 : 1)
+                    .scaleEffect(phase.value == .idle ? 0.5 : 1)
+                    .offset(y: shifted ? -16 : 0)
+
+                VStack(spacing: 6) {
+                    Text(verbatim: "Sakura-Cap")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
+                    Text(L("菜单栏常驻的极简 Mac 录屏 / 截图 / 标注工具。"))
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
                 }
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button { action() } label: { Text(granted ? L("打开系统设置") : L("去授权")) }
-                .controlSize(.small)
-        }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
-    }
+                .opacity(shifted ? 1 : 0)
 
-    // MARK: - 使用提示
-
-    private var tips: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(L("开始使用")).font(.title3).fontWeight(.semibold)
-            tipRow(.circleDot, L("录制"), L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。"))
-            tipRow(.camera, L("截图"), L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。"))
-            tipRow(.penTool, L("标注与裁剪"), L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。"))
-            tipRow(.keyboard, L("快捷键"), L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。"))
-            Text(L("随时可点菜单栏图标开始；也可以从「设置」窗口底部重新打开本引导或检查更新。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(24)
-    }
-
-    private func tipRow(_ icon: LucideIcon, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            LucideImage(icon).foregroundStyle(.pink).frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout).fontWeight(.medium)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    // MARK: - 页脚
-
-    private var footer: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(0..<model.pages, id: \.self) { i in
+                VStack(spacing: 6) {
                     Button {
-                        withAnimation(Motion.snappy(reduceMotion)) {
-                            model.goTo(i)
-                        }
+                        model.continueFromSplash()
                     } label: {
-                        Capsule()
-                            .fill(i == model.page ? Color.pink : Color.secondary.opacity(0.3))
-                            .frame(width: i == model.page ? 16 : 7, height: 7)
+                        Text(L("继续"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 30)
+                            .padding(.vertical, 9)
+                            .background(Capsule().fill(SettingsAppearance.color(SettingsAppearance.focus)))
                     }
                     .buttonStyle(.plain)
-                    .animation(Motion.snappy(reduceMotion), value: model.page)
+                    .keyboardShortcut(.return, modifiers: [])
+
+                    Text(L("按回车继续"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary).opacity(0.7))
+
+                    Toggle(L("不再显示"), isOn: $model.doNotShowAgain)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                        .padding(.top, 4)
+                }
+                .opacity(phase.value == .button ? 1 : 0)
+                .padding(.top, 6)
+
+                Spacer()
+            }
+
+            VStack {
+                Spacer()
+                HStack(spacing: 5) {
+                    LucideImage(.languages, size: 11)
+                    Text(verbatim: "简体中文 · English · 日本語")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary).opacity(0.8))
+                .opacity(shifted ? 1 : 0)
+                .padding(.bottom, 22)
+            }
+        }
+        .task { await animateIn() }
+    }
+
+    private func animateIn() async {
+        if reduceMotion {
+            phase.value = .button
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(400))
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) { phase.value = .logo }
+        try? await Task.sleep(for: .milliseconds(600))
+        withAnimation(.easeOut(duration: 0.5)) { phase.value = .content }
+        try? await Task.sleep(for: .milliseconds(400))
+        withAnimation(.easeInOut(duration: 0.4)) { phase.value = .button }
+    }
+}
+
+final class OnboardingSplashPhase: ObservableObject {
+    @Published var value: OnboardingSplashView.Phase = .idle
+}
+
+// MARK: - 完成页
+
+struct OnboardingTipsView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var entrance = OnboardingEntranceState()
+
+    private struct Feature {
+        let icon: LucideIcon
+        let title: String
+        let detail: String
+    }
+
+    private var features: [Feature] {
+        [
+            Feature(icon: .circleDot, title: L("录制"), detail: L("菜单栏 →「开始录制」，可选全屏 / 区域 / 窗口。")),
+            Feature(icon: .camera, title: L("截图"), detail: L("全屏 / 区域截图、OCR 取字、滚动截屏都在「截图」子菜单。")),
+            Feature(icon: .penTool, title: L("标注与裁剪"), detail: L("截图后进标注编辑器，录屏后进裁剪页，都能直接保存、拷贝或定住。")),
+            Feature(icon: .keyboard, title: L("快捷键"), detail: L("全局快捷键默认为空，去「设置 → 快捷键」绑定你习惯的组合键。")),
+        ]
+    }
+
+    private let columns = [GridItem(.fixed(310), spacing: 14), GridItem(.fixed(310), spacing: 14)]
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                Circle().fill(Color.green.opacity(0.14)).frame(width: 72, height: 72)
+                LucideImage(.check, size: 30).foregroundStyle(.green)
+            }
+            .entrance(0, appeared: entrance.appeared, reduceMotion: reduceMotion)
+
+            VStack(spacing: 6) {
+                Text(L("开始使用"))
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
+                Text(L("权限已经设置完成，这些是日常会用到的主要入口。"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                    .multilineTextAlignment(.center)
+            }
+            .entrance(1, appeared: entrance.appeared, reduceMotion: reduceMotion)
+
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(features.indices, id: \.self) { index in
+                    featureCard(features[index])
+                        .entrance(index + 2, appeared: entrance.appeared, reduceMotion: reduceMotion)
+                }
+            }
+            .padding(.top, 4)
+
+            Text(L("随时可点菜单栏图标开始；也可以从「设置」窗口底部重新打开本引导或检查更新。"))
+                .font(.system(size: 12))
+                .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .entrance(6, appeared: entrance.appeared, reduceMotion: reduceMotion)
+        }
+        .frame(width: 660)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 24)
+        .padding(.bottom, 56)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.35)) { entrance.appeared = true }
+        }
+    }
+
+    private func featureCard(_ feature: Feature) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.pink.opacity(0.14))
+                    .frame(width: 34, height: 34)
+                LucideImage(feature.icon, size: 16)
+                    .foregroundStyle(.pink)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(feature.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
+                Text(feature.detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(width: 310, height: 96, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(SettingsAppearance.color(SettingsAppearance.border), lineWidth: 0.5)
+                )
+        )
+    }
+}
+
+// MARK: - 页脚
+
+struct OnboardingFooter: View {
+    @ObservedObject var model: OnboardingFlowModel
+    @ObservedObject var permissions: OnboardingPermissionCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(Array(OnboardingFlowModel.steps.enumerated()), id: \.offset) { _, step in
+                    Circle()
+                        .fill(step == model.screen
+                              ? SettingsAppearance.color(SettingsAppearance.focus)
+                              : Color.secondary.opacity(0.3))
+                        .frame(width: 7, height: 7)
+                        .animation(Motion.snappy(reduceMotion), value: model.screen)
                 }
             }
             Spacer()
-            if model.page > 0 {
-                Button {
-                    withAnimation(Motion.snappy(reduceMotion)) { model.back() }
-                } label: { Text(L("上一步")) }
-                    .transition(.opacity)
+            switch model.screen {
+            case .permissions:
+                Button(L("上一步")) {
+                    withAnimation(Motion.snappy(reduceMotion)) { model.go(.splash) }
+                }
+                Button(L("下一步")) {
+                    withAnimation(Motion.snappy(reduceMotion)) { model.go(.tips) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!permissions.requiredGranted)
+                .keyboardShortcut(.defaultAction)
+            case .tips:
+                Button(L("上一步")) {
+                    withAnimation(Motion.snappy(reduceMotion)) { model.go(.permissions) }
+                }
+                Button(L("开始使用")) { model.finish() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            case .splash:
+                EmptyView()
             }
-            Button {
-                withAnimation(Motion.snappy(reduceMotion)) { model.next() }
-            } label: {
-                Text(model.page == model.pages - 1 ? L("完成") : L("下一步"))
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
         }
-        .padding(14)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 14)
     }
 }

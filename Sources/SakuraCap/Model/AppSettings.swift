@@ -70,6 +70,8 @@ final class AppSettings: ObservableObject {
         static let fpsOverlay = "showFPSOverlay"
         static let hotKeys = "hotKeys"
         static let onboarding = "hasCompletedOnboarding"
+        static let onboardingScreen = "onboardingScreen"
+        static let onboardingSkipped = "onboardingSkippedPermissions"
         static let fileNamePattern = "fileNamePattern"
         static let appLanguage = "appLanguage"
         static let translateProvider = "translateProvider"
@@ -170,6 +172,10 @@ final class AppSettings: ObservableObject {
 
     // 是否已看过首次引导（含欢迎页）
     @Published var hasCompletedOnboarding = false { didSet { d.set(hasCompletedOnboarding, forKey: Keys.onboarding) } }
+    /// 引导进行中停在哪一页（用于权限授权需要重启后回到原页面）
+    @Published var onboardingScreen = "" { didSet { d.set(onboardingScreen, forKey: Keys.onboardingScreen) } }
+    /// 引导里跳过的权限（重启后保留）
+    @Published var onboardingSkippedPermissions: [String] = [] { didSet { d.set(onboardingSkippedPermissions, forKey: Keys.onboardingSkipped) } }
 
     // 自动命名模板（截图 / 录屏 / 截帧）
     @Published var fileNamePattern = FileName.defaultPattern { didSet { d.set(fileNamePattern, forKey: Keys.fileNamePattern) } }
@@ -286,6 +292,8 @@ final class AppSettings: ObservableObject {
         if let f = FPSOption(rawValue: d.integer(forKey: Keys.fps)) { fps = f }
         showFPSOverlay = d.bool(forKey: Keys.fpsOverlay)
         hasCompletedOnboarding = d.bool(forKey: Keys.onboarding)
+        onboardingScreen = d.string(forKey: Keys.onboardingScreen) ?? ""
+        onboardingSkippedPermissions = d.stringArray(forKey: Keys.onboardingSkipped) ?? []
         if let s = d.string(forKey: Keys.fileNamePattern) { fileNamePattern = s }
         if let raw = d.string(forKey: Keys.appLanguage), let language = AppLanguage(rawValue: raw) {
             appLanguage = language

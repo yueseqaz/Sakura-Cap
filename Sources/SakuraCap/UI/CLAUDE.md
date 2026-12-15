@@ -17,7 +17,9 @@ members:
   LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。
   HUDChrome.swift: 长截图与录屏 HUD 共用的深色胶囊配色与药丸按钮。
   Motion.swift: AppKit 与 SwiftUI 共用动效，响应系统减弱动态效果设置。
-  OnboardingWindow.swift: 欢迎引导窗口，展示权限状态与功能入口。
+  OnboardingPermissions.swift: 引导权限状态机与左右两栏权限视图。
+  OnboardingWindow.swift: 开屏窗口、三拍入场动画、权限步骤与完成页。
+  PermissionDragGuide.swift: 屏幕录制/辅助功能授权时的可拖拽引导浮窗。
   PanelView.swift: 设置主视图，组合导航、录制、权限及共享选色入口。
   PanelView+Services.swift: 翻译与 MiMo 设置，承载密钥、音色、风格和试听。
   PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
