@@ -42,10 +42,19 @@ final class WindowCaptureStore: ObservableObject {
 final class WindowPicker: NSObject, @preconcurrency SCContentSharingPickerObserver {
     static let shared = WindowPicker()
     var onPicked: (() -> Void)?
+    var onCancelled: (() -> Void)?
 
     private func finishPicking() {
         let callback = onPicked
         onPicked = nil
+        onCancelled = nil
+        callback?()
+    }
+
+    private func finishCancelling() {
+        let callback = onCancelled
+        onPicked = nil
+        onCancelled = nil
         callback?()
     }
 
@@ -71,12 +80,13 @@ final class WindowPicker: NSObject, @preconcurrency SCContentSharingPickerObserv
         picker.isActive = false
         picker.remove(self)
         WindowCaptureStore.shared.clear()
-        onPicked = nil
+        finishCancelling()
     }
 
     func contentSharingPickerStartDidFailWithError(_ error: Error) {
         SCContentSharingPicker.shared.isActive = false
         onPicked = nil
+        onCancelled = nil
         Log.app.error("共享选择器启动失败: \(error.localizedDescription, privacy: .public)")
     }
 }

@@ -212,6 +212,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         switch mode {
         case .fullScreen:
             WindowCaptureStore.shared.clear()
+            RegionFrameOverlay.shared.hide()
             AppSettings.shared.captureMode = .display
             if !AppSettings.shared.allDisplaysParallel, let screen = screenUnderMouse() {
                 AppSettings.shared.selectedDisplayID = screen.displayID
@@ -308,8 +309,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 showScreenCapturePermissionAlert()
                 return
             }
+            let restoreRegionOnCancel = controller.state == .ready
+                && AppSettings.shared.captureMode == .region
+                && AppSettings.shared.lastRegion != nil
             WindowCaptureStore.shared.clear()
-            WindowPicker.shared.onPicked = { [weak self] in self?.controller.arm() }
+            RegionFrameOverlay.shared.hide()
+            WindowPicker.shared.onPicked = { [weak self] in
+                RegionFrameOverlay.shared.hide()
+                self?.controller.arm()
+            }
+            WindowPicker.shared.onCancelled = {
+                if restoreRegionOnCancel, let region = AppSettings.shared.lastRegion {
+                    RegionFrameOverlay.shared.show(region: region)
+                }
+            }
             WindowPicker.shared.present()
         }
     }
@@ -328,6 +341,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 return
             }
             WindowCaptureStore.shared.clear()
+            WindowPicker.shared.onCancelled = nil
             WindowPicker.shared.onPicked = {
                 guard let selection = WindowCaptureStore.shared.consume() else {
                     let alert = NSAlert()
