@@ -5,6 +5,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import SwiftUI
 import VideoToolbox
 
 /// 录制探针：不经 UI，直接用真实采集管线录 N 秒，再逐帧量输出文件的亮度。
@@ -639,6 +640,57 @@ enum RecordingProbe {
                     }
                     snapshot(window, to: directory.appendingPathComponent("rec-hud-\(name).png"))
                 }
+                NSApp.terminate(nil)
+            }
+            app.run()
+        }
+        return true
+    }
+
+    @MainActor
+    private static func snapshotView(_ view: NSView, to url: URL) {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+            print("PROBE ONBOARDING \(url.lastPathComponent) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
+        }
+    }
+
+    // MARK: - 开屏/权限页离屏渲染（不依赖屏幕录制权限）
+
+    static let onboardingShotArgument = "--onboarding-shot"
+
+    static func runOnboardingShotIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: onboardingShotArgument), index + 1 < args.count else { return false }
+        let directory = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+        setvbuf(stdout, nil, _IONBF, 0)
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let model = OnboardingFlowModel()
+                let host = NSHostingView(rootView: OnboardingRootView(model: model).frame(width: 1080, height: 700))
+                let size = NSSize(width: 1080, height: 700)
+                host.frame = NSRect(origin: .zero, size: size)
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                      styleMask: [.titled, .fullSizeContentView],
+                                      backing: .buffered, defer: false)
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                window.contentView = host
+                window.orderFront(nil)
+                try? await Task.sleep(nanoseconds: 2_100_000_000)
+                snapshotView(host, to: directory.appendingPathComponent("onboarding-splash.png"))
+                model.go(.permissions)
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                snapshotView(host, to: directory.appendingPathComponent("onboarding-permissions.png"))
+                model.go(.tips)
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                snapshotView(host, to: directory.appendingPathComponent("onboarding-tips.png"))
                 NSApp.terminate(nil)
             }
             app.run()
