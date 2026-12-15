@@ -4,7 +4,6 @@
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVFoundation
-import ScreenCaptureKit
 import SwiftUI
 
 @MainActor
@@ -67,7 +66,8 @@ final class OnboardingPermissionCenter: ObservableObject {
     @Published private(set) var denied: Set<Kind> = []
     @Published private(set) var waiting: Set<Kind> = []
     @Published private(set) var skipped: Set<Kind> = []
-    @Published private(set) var screenNeedsRelaunch = false
+    /// 已在系统设置里开启、但当前进程要重启才能生效的权限
+    @Published private(set) var needsRelaunch: Set<Kind> = []
 
     private var pollTimer: Timer?
     private var advanceTask: Task<Void, Never>?
@@ -132,13 +132,15 @@ final class OnboardingPermissionCenter: ObservableObject {
     func refresh() async {
         var nowGranted: Set<Kind> = []
         var nowDenied: Set<Kind> = []
-        if PermissionCenter.screenCaptureGranted() { nowGranted.insert(.screenRecording) }
+        let screenPreflight = PermissionCenter.screenCaptureGranted()
+        if screenPreflight { nowGranted.insert(.screenRecording) }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: nowGranted.insert(.microphone)
         case .denied, .restricted: nowDenied.insert(.microphone)
         default: break
         }
-        if PermissionCenter.inputMonitoringGranted() { nowGranted.insert(.inputMonitoring) }
+        let inputPreflight = PermissionCenter.inputMonitoringGranted()
+        if inputPreflight { nowGranted.insert(.inputMonitoring) }
         if PermissionCenter.accessibilityGranted() { nowGranted.insert(.accessibility) }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: nowGranted.insert(.camera)
@@ -146,6 +148,23 @@ final class OnboardingPermissionCenter: ObservableObject {
         default: break
         }
 
+        // 当前进程读不到新授权，但磁盘上已经开了：起一个子进程重新读 TCC，
+        // 读到了就说明「已授权，需要重启应用才生效」。
+        var relaunchNow: Set<Kind> = []
+        if !screenPreflight, waiting.contains(.screenRecording), await probeGranted("--check-screen-capture-granted") {
+            nowGranted.insert(.screenRecording)
+            relaunchNow.insert(.screenRecording)
+        }
+        if !inputPreflight, waiting.contains(.inputMonitoring), await probeGranted("--check-input-monitoring-granted") {
+            nowGranted.insert(.inputMonitoring)
+            relaunchNow.insert(.inputMonitoring)
+        }
+
+        if screenPreflight { needsRelaunch.remove(.screenRecording) }
+        if inputPreflight { needsRelaunch.remove(.inputMonitoring) }
+        if !relaunchNow.isDisjoint(with: waiting) {
+            needsRelaunch.formUnion(relaunchNow.intersection(waiting))
+        }
         if denied != nowDenied { denied = nowDenied }
         let newlyGranted = nowGranted.subtracting(granted)
         if granted != nowGranted { granted = nowGranted }
@@ -158,21 +177,40 @@ final class OnboardingPermissionCenter: ObservableObject {
         if let guided = PermissionDragGuide.shared.kind, newlyGranted.contains(guided) {
             PermissionDragGuide.shared.stop()
         }
-        if newlyGranted.contains(.screenRecording) {
-            await checkScreenAvailability()
-        }
-        if let focus, newlyGranted.contains(focus) {
+        // 需要重启的权限停留在当前页，让「退出并重新打开」按钮保持可见
+        if let focus, newlyGranted.contains(focus), !needsRelaunch.contains(focus) {
             scheduleAdvance(from: focus)
         }
     }
 
-    /// 屏幕录制已授权但可能要求重启应用才真正生效：用一次可分享内容请求确认。
-    private func checkScreenAvailability() async {
-        do {
-            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            screenNeedsRelaunch = false
-        } catch {
-            screenNeedsRelaunch = true
+    /// 起一个同二进制的子进程重新检查 TCC（800ms 超时）。子进程读到已授权 → 当前进程需要重启。
+    private func probeGranted(_ argument: String) async -> Bool {
+        guard let executable = Bundle.main.executableURL else { return false }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = [argument]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                do {
+                    try process.run()
+                    let group = DispatchGroup()
+                    group.enter()
+                    DispatchQueue.global().async {
+                        process.waitUntilExit()
+                        group.leave()
+                    }
+                    if group.wait(timeout: .now() + .milliseconds(800)) == .timedOut {
+                        process.terminate()
+                        continuation.resume(returning: false)
+                    } else {
+                        continuation.resume(returning: process.terminationStatus == 0)
+                    }
+                } catch {
+                    continuation.resume(returning: false)
+                }
+            }
         }
     }
 
@@ -478,7 +516,7 @@ private struct PermissionStage: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 340)
-                if kind == .screenRecording, center.screenNeedsRelaunch {
+                if center.needsRelaunch.contains(kind) {
                     Button {
                         center.onRelaunchRequested?()
                     } label: {
@@ -551,7 +589,7 @@ private struct PermissionStage: View {
     }
 
     private var grantedBody: String {
-        if kind == .screenRecording, center.screenNeedsRelaunch {
+        if center.needsRelaunch.contains(kind) {
             return L("已开启，但需要重启 Sakura-Cap 后才能生效。")
         }
         return kind.detail

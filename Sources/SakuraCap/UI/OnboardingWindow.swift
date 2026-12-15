@@ -243,7 +243,7 @@ struct OnboardingRootView: View {
         }
         .overlay(alignment: .bottom) {
             if model.screen != .splash {
-                OnboardingFooter(model: model)
+                OnboardingFooter(model: model, permissions: model.permissions)
             }
         }
         .animation(Motion.snappy(reduceMotion), value: model.screen)
@@ -473,6 +473,7 @@ struct OnboardingTipsView: View {
 
 struct OnboardingFooter: View {
     @ObservedObject var model: OnboardingFlowModel
+    @ObservedObject var permissions: OnboardingPermissionCenter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -497,7 +498,7 @@ struct OnboardingFooter: View {
                     withAnimation(Motion.snappy(reduceMotion)) { model.go(.tips) }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!model.permissions.requiredGranted)
+                .disabled(!permissions.requiredGranted)
                 .keyboardShortcut(.defaultAction)
             case .tips:
                 Button(L("上一步")) {

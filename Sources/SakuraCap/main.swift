@@ -1,5 +1,13 @@
 import AppKit
 
+// 权限探针子进程：只回答「磁盘上的 TCC 授权是否已开」，用于判断是否需要重启应用生效。
+if CommandLine.arguments.contains("--check-screen-capture-granted") {
+    exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+}
+if CommandLine.arguments.contains("--check-input-monitoring-granted") {
+    exit(CGPreflightListenEventAccess() ? 0 : 1)
+}
+
 // MCP stdio 模式：由主程序直接提供本地 MCP 协议（工具清单在 app 内，调用转发给运行中的实例）。
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--mcp" {
     exit(MCPServer.run())
