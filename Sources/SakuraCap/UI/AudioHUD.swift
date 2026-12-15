@@ -23,14 +23,22 @@ final class AudioHUDController {
         content.onStop = { [weak controller] in controller?.stop() }
         content.onStart = { [weak controller] in controller?.start() }
         content.onCancel = { [weak controller] in controller?.cancel() }
-        content.apply(state: controller.state, elapsed: controller.elapsed)
+        content.onSourceChange = { [weak controller, weak content] source in
+            controller?.selectSource(source)
+            if let controller, let content {
+                content.apply(state: controller.state, elapsed: controller.elapsed, source: controller.source)
+            }
+        }
+        content.apply(state: controller.state, elapsed: controller.elapsed, source: controller.source)
 
-        Publishers.CombineLatest(controller.$state, controller.$elapsed)
+        Publishers.CombineLatest3(controller.$state, controller.$elapsed, controller.$source)
             .receive(on: DispatchQueue.main)
-            .sink { [weak content, weak self] state, elapsed in
-                content?.apply(state: state, elapsed: elapsed)
+            .sink { [weak content, weak self] state, elapsed, source in
+                content?.apply(state: state, elapsed: elapsed, source: source)
                 if state == .idle {
                     self?.hide()
+                } else if let panel = self?.panel {
+                    self?.resize(panel, width: AudioHUDView.width(for: state))
                 }
             }
             .store(in: &cancellables)
@@ -38,7 +46,7 @@ final class AudioHUDController {
         let screen = (NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = NSSize(width: 212, height: 48)
+        let size = NSSize(width: AudioHUDView.width(for: controller.state), height: 48)
         let origin = NSPoint(x: screen.midX - size.width / 2,
                              y: screen.maxY - size.height - 12)
         let panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
@@ -53,6 +61,7 @@ final class AudioHUDController {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.sharingType = .none
+        content.autoresizingMask = [.width, .height]
         panel.contentView = content
 
         self.panel = panel
@@ -72,6 +81,19 @@ final class AudioHUDController {
                              slideY: Motion.reduceMotion ? 0 : 6,
                              duration: Motion.fast)
     }
+
+    private func resize(_ panel: NSPanel, width: CGFloat) {
+        guard abs(panel.frame.width - width) > 0.5 else { return }
+        var frame = panel.frame
+        let centerX = frame.midX
+        frame.size.width = width
+        frame.origin.x = centerX - width / 2
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? NSScreen.main {
+            let visible = screen.visibleFrame
+            frame.origin.x = min(max(visible.minX, frame.origin.x), visible.maxX - width)
+        }
+        panel.setFrame(frame, display: true)
+    }
 }
 
 /// 胶囊内容视图（纯 AppKit 绘制）
@@ -80,7 +102,9 @@ final class AudioHUDView: NSView {
     var onStop: (() -> Void)?
     var onStart: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onSourceChange: ((AudioRecorderController.Source) -> Void)?
     private var state: AudioRecorderController.State = .recording
+    private let sourceSegmented: NSSegmentedControl
 
     private let dot = NSView()
     private let timeField = NSTextField(labelWithString: "00:00")
@@ -89,7 +113,17 @@ final class AudioHUDView: NSView {
     private let stopButton = HoverIconButton()
     private var paused = false
 
+    static func width(for state: AudioRecorderController.State) -> CGFloat {
+        state == .ready ? 410 : 212
+    }
+
     override init(frame frameRect: NSRect) {
+        sourceSegmented = NSSegmentedControl(
+            labels: AudioRecorderController.Source.allCases.map(\.shortLabel),
+            trackingMode: .selectOne,
+            target: nil,
+            action: nil
+        )
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerRadius = 24
@@ -131,10 +165,37 @@ final class AudioHUDView: NSView {
         configureIconButton(stopButton, icon: .square, tint: .systemRed, toolTip: L("停止录制"), action: #selector(stopTapped))
         stopButton.frame = NSRect(x: 168, y: 10, width: 28, height: 28)
 
+        sourceSegmented.controlSize = .small
+        sourceSegmented.segmentStyle = .rounded
+        sourceSegmented.target = self
+        sourceSegmented.action = #selector(sourceChanged)
+        sourceSegmented.isHidden = true
+        sourceSegmented.setAccessibilityLabel(L("录音来源"))
+        addSubview(sourceSegmented)
+
         startPulse()
     }
 
     required init?(coder: NSCoder) { fatalError("unsupported") }
+
+    @objc private func sourceChanged() {
+        let index = sourceSegmented.selectedSegment
+        guard AudioRecorderController.Source.allCases.indices.contains(index) else { return }
+        onSourceChange?(AudioRecorderController.Source.allCases[index])
+    }
+
+    private func layout(for state: AudioRecorderController.State) {
+        if state == .ready {
+            sourceSegmented.isHidden = false
+            sourceSegmented.frame = NSRect(x: 130, y: 11, width: 190, height: 26)
+            pauseButton.frame = NSRect(x: 330, y: 10, width: 28, height: 28)
+            stopButton.frame = NSRect(x: 366, y: 10, width: 28, height: 28)
+        } else {
+            sourceSegmented.isHidden = true
+            pauseButton.frame = NSRect(x: 132, y: 10, width: 28, height: 28)
+            stopButton.frame = NSRect(x: 168, y: 10, width: 28, height: 28)
+        }
+    }
 
     private func configureIconButton(_ button: HoverIconButton, icon: LucideIcon, tint: NSColor, toolTip: String, action: Selector) {
         button.cornerRadius = 14
@@ -211,9 +272,13 @@ final class AudioHUDView: NSView {
 
     // MARK: 状态
 
-    func apply(state: AudioRecorderController.State, elapsed: TimeInterval) {
+    func apply(state: AudioRecorderController.State, elapsed: TimeInterval, source: AudioRecorderController.Source) {
         let previous = self.state
         self.state = state
+        layout(for: state)
+        if let index = AudioRecorderController.Source.allCases.firstIndex(of: source) {
+            sourceSegmented.selectedSegment = index
+        }
         let seconds = Int(elapsed)
         timeField.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
 

@@ -725,6 +725,8 @@
 
 /* 录音 */
 "录音" = "Audio Recording";
+"两者" = "Both";
+"录音来源" = "Audio Source";
 "录制系统声音" = "Record System Audio";
 "录制麦克风" = "Record Microphone";
 "系统声音 + 麦克风" = "System Audio + Microphone";

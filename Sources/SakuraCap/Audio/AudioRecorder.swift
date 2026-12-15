@@ -198,14 +198,20 @@ final class AudioRecorderController: NSObject, ObservableObject {
         }
         var wantsSystem: Bool { self != .microphone }
         var wantsMic: Bool { self != .system }
+        var shortLabel: String {
+            switch self {
+            case .system: return L("系统声音")
+            case .microphone: return L("麦克风")
+            case .both: return L("两者")
+            }
+        }
     }
 
     @Published private(set) var state: State = .idle
     @Published private(set) var elapsed: TimeInterval = 0
+    @Published private(set) var source: Source = .both
     /// 最近一次成功保存的文件（调试/测试用）
     private(set) var lastSavedURL: URL?
-
-    private(set) var source: Source = .both
     private var stream: SCStream?
     private var systemSink: SystemAudioSink?
     private var mic: MicCapture?
@@ -247,18 +253,27 @@ final class AudioRecorderController: NSObject, ObservableObject {
 
     // MARK: 控制
 
-    /// 菜单/快捷键入口：先进入「待开始」，由 HUD 上的开始按钮真正开录。
-    func prepare(_ source: Source) {
-        guard state == .idle else { return }
-        guard permissionsSatisfied(source) else { return }
-        self.source = source
-        state = .ready
-        AudioHUDController.shared.show(controller: self)
+    /// 菜单入口：直接展示录音 HUD，在 HUD 上选声源；权限在选源/开始时检查。
+    func prepare(_ source: Source? = nil) {
+        guard state == .idle || state == .ready else { return }
+        if let source { self.source = source }
+        if state == .idle {
+            state = .ready
+            AudioHUDController.shared.show(controller: self)
+        }
+    }
+
+    /// HUD 上切换声源：先确认对应权限，失败则保持原选择。
+    func selectSource(_ next: Source) {
+        guard state == .ready, next != source else { return }
+        guard permissionsSatisfied(next) else { return }
+        source = next
     }
 
     /// HUD「开始」：从待开始进入正式录音。
     func start() {
         guard state == .ready else { return }
+        guard permissionsSatisfied(source) else { return }
         guard let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         Task { await beginRecording(source: source, directory: directory) }
     }

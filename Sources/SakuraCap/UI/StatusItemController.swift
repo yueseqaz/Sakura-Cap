@@ -130,29 +130,24 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(makeItem(L("退出"), #selector(menuQuit)))
     }
 
-    /// 「录音」菜单项：空闲时给三种声源；录音中给 暂停/停止
+    /// 「录音」菜单项：不再带子菜单，点击直接弹出顶部录音 HUD 选声源
     private func audioMenuItem() -> NSMenuItem {
         let audio = AudioRecorderController.shared
-        let item = NSMenuItem(title: L("录音"), action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        if audio.state == .idle {
-            for source in AudioRecorderController.Source.allCases {
-                let sourceItem = makeItem(source.label, #selector(audioStart(_:)))
-                sourceItem.representedObject = source.rawValue
-                submenu.addItem(sourceItem)
-            }
-        } else if audio.state == .ready {
-            submenu.addItem(makeItem(L("开始录音"), #selector(audioBegin)))
-            submenu.addItem(makeItem(L("取消"), #selector(audioCancel)))
-        } else {
+        switch audio.state {
+        case .idle:
+            return makeItem(L("录音"), #selector(menuAudioHUD))
+        case .ready:
+            return makeItem(L("开始录音"), #selector(audioBegin))
+        case .recording, .paused:
             let mmss = Self.mmss(audio.elapsed)
-            submenu.addItem(makeItem(audio.state == .paused
-                ? String(format: L("继续录音（%@）"), mmss)
-                : String(format: L("暂停录音（%@）"), mmss), #selector(audioPause)))
-            submenu.addItem(makeItem(String(format: L("停止录音（%@）"), mmss), #selector(audioStop)))
+            return makeItem(String(format: L("停止录音（%@）"), mmss), #selector(audioStop))
         }
-        item.submenu = submenu
-        return item
+    }
+
+    @objc private func menuAudioHUD() {
+        DispatchQueue.main.async {
+            AudioRecorderController.shared.prepare(nil)
+        }
     }
 
     @objc private func audioStart(_ sender: NSMenuItem) {

@@ -3,7 +3,7 @@ level: L2
 parent: ../CLAUDE.md
 members:
   CLAUDE.md: 模块成员与职责导航。
-  AudioHUD.swift: 录音悬浮条，订阅录音计时与波形，承载暂停和停止。
+  AudioHUD.swift: 录音悬浮条，订阅状态与计时，承载声源选择、开始、暂停和停止。
   ColorSelection.swift: sRGB 与 HSV 选色状态，持久化最近六色。
   ColorPaletteView.swift: 常用色、连续色板与色相条，发出颜色手势边界。
   ColorPickerButton.swift: 共享选色浮层入口，桥接 AppKit 与 SwiftUI。
