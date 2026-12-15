@@ -186,9 +186,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func openScreenshotHUD() {
-        // 等状态栏菜单收起后再弹底部 HUD
+        // 等状态栏菜单收起后弹底部 HUD，默认区域截图并直接进入框选
         DispatchQueue.main.async {
-            ScreenshotHUDController.shared.toggle()
+            ScreenshotHUDController.shared.openDefaultScreenshot()
         }
     }
 
@@ -305,6 +305,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 return
             }
             guard PermissionCenter.screenCaptureGranted() else {
+                ScreenshotHUDController.shared.dismiss()
                 showScreenCapturePermissionAlert()
                 return
             }
@@ -346,6 +347,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private func beginSelection(_ intent: SelectionIntent, purpose: SelectionPurpose = .record) {
         Task { @MainActor in
             guard PermissionCenter.screenCaptureGranted() else {
+                ScreenshotHUDController.shared.dismiss()
                 showScreenCapturePermissionAlert()
                 return
             }
@@ -357,6 +359,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 // 独立窗口模式也先把整屏冻结，再框选；之后从冻结图裁切，弹窗不会混进截图
                 let frozen = await ScreenshotController.shared.captureFrozenScreens()
                 guard !frozen.isEmpty else {
+                    ScreenshotHUDController.shared.dismiss()
                     let alert = NSAlert()
                     alert.messageText = L("截图失败")
                     alert.informativeText = L("无法采集当前屏幕画面，请检查屏幕录制权限后重试。")

@@ -20,12 +20,15 @@ final class CaptureIntentCoordinator {
             self?.handlePicked(result)
         }
         // 取消选择不需要额外清理
-        SelectionController.shared.onCancelled = { _ in }
+        SelectionController.shared.onCancelled = { _ in
+            ScreenshotHUDController.shared.dismiss()
+        }
     }
 
     private func handlePicked(_ result: SelectionResult) {
         // 截图用途：不进入录制流程
         if SelectionController.shared.currentPurpose == .screenshot {
+            ScreenshotHUDController.shared.dismiss()
             switch result {
             case .display(let id):
                 if let frozen = SelectionController.shared.takeFrozenImage(for: id) {

@@ -86,7 +86,7 @@ final class SelectionController: NSObject {
         updateHover()
     }
 
-    fileprivate func finish(result: SelectionResult?) {
+    fileprivate func finish(result: SelectionResult?, animated: Bool = true, restoreFocus: Bool = true) {
         guard !windows.isEmpty else { return }
         hoverTimer?.invalidate()
         hoverTimer = nil
@@ -97,7 +97,7 @@ final class SelectionController: NSObject {
         let closingWindows = windows
         windows.removeAll()
         hoveredDisplayID = 0
-        if result == nil, !Motion.reduceMotion {
+        if result == nil, animated, !Motion.reduceMotion {
             // 取消框选时温和淡出；确认选择则立刻撤出，绝不挡住紧接着的截图取帧
             for window in closingWindows {
                 Motion.fadeOutWindow(window, duration: 0.08)
@@ -109,7 +109,7 @@ final class SelectionController: NSObject {
             // 截图使用触发时冻结的画面，直接交给编辑器；不再切焦点后二次抓屏
             onPicked?(result!)
         } else {
-            restoreFocusIfNeeded()
+            if restoreFocus { restoreFocusIfNeeded() }
             if let result {
                 onPicked?(result)
             } else {
@@ -117,6 +117,16 @@ final class SelectionController: NSObject {
                 frozenImages.removeAll()
             }
         }
+    }
+
+    /// 截屏 HUD 切换其他模式时立即收起框选层，不切走焦点
+    func cancelCurrentOverlayForModeSwitch() {
+        finish(result: nil, animated: false, restoreFocus: false)
+    }
+
+    /// 截屏 HUD 取消按钮：正常收起框选层并还焦点
+    func cancelCurrentOverlay() {
+        finish(result: nil, animated: false, restoreFocus: true)
     }
 
     func takeFrozenImage(for displayID: CGDirectDisplayID) -> CGImage? {

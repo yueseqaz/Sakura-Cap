@@ -17,13 +17,15 @@ final class ScreenshotHUDController {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var keyMonitor: Any?
-    private var pendingAction: ScreenshotHUDAction?
+    private var holdsSelectionSession = false
 
-    func toggle() {
-        if panel?.isVisible == true {
-            dismiss()
-        } else {
-            show()
+    /// 点击菜单栏「截屏」：底部 HUD 默认选中区域截图，并直接进入框选
+    func openDefaultScreenshot() {
+        if panel?.isVisible == true, holdsSelectionSession { return }
+        holdsSelectionSession = true
+        show()
+        DispatchQueue.main.async {
+            StatusItemController.sharedController?.performScreenshotHUDAction(.region)
         }
     }
 
@@ -46,15 +48,26 @@ final class ScreenshotHUDController {
     }
 
     func dismiss() {
+        holdsSelectionSession = false
         removeMonitors()
         panel?.orderOut(nil)
-        pendingAction = nil
+    }
+
+    private func cancelFlow() {
+        let activeSelection = SelectionController.shared.isActive
+            && SelectionController.shared.currentPurpose == .screenshot
+        holdsSelectionSession = false
+        removeMonitors()
+        panel?.orderOut(nil)
+        if activeSelection {
+            SelectionController.shared.cancelCurrentOverlay()
+        }
     }
 
     private func makePanel() -> NSPanel {
         let hosting = NSHostingView(rootView: ScreenshotHUDView(
             onAction: { [weak self] action in self?.select(action) },
-            onCancel: { [weak self] in self?.dismiss() }
+            onCancel: { [weak self] in self?.cancelFlow() }
         ))
         self.hosting = hosting
         hosting.layoutSubtreeIfNeeded()
@@ -68,7 +81,7 @@ final class ScreenshotHUDController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = WindowPresentation.Levels.recordingHUD
+        panel.level = WindowPresentation.Levels.captureChrome
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.sharingType = .none
         panel.contentView = hosting
@@ -82,7 +95,20 @@ final class ScreenshotHUDController {
     }
 
     private func select(_ action: ScreenshotHUDAction) {
-        dismiss()
+        // 默认已处于区域框选时再点区域截图：保持当前框选
+        if action == .region,
+           SelectionController.shared.isActive,
+           SelectionController.shared.currentPurpose == .screenshot {
+            return
+        }
+        let activeSelection = SelectionController.shared.isActive
+            && SelectionController.shared.currentPurpose == .screenshot
+        holdsSelectionSession = false
+        removeMonitors()
+        panel?.orderOut(nil)
+        if activeSelection {
+            SelectionController.shared.cancelCurrentOverlayForModeSwitch()
+        }
         // 等菜单/ HUD 完全收起后再进入框选或冻结抓屏，避免 HUD 被截进去
         DispatchQueue.main.async {
             StatusItemController.sharedController?.performScreenshotHUDAction(action)
@@ -92,20 +118,22 @@ final class ScreenshotHUDController {
     private func installMonitors() {
         removeMonitors()
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.dismiss() }
-        }
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            if let self, let panel = self.panel, event.window !== panel {
+            Task { @MainActor in
+                guard let self, !self.holdsSelectionSession else { return }
                 self.dismiss()
             }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let panel = self.panel, event.window !== panel else { return event }
+            if !self.holdsSelectionSession { self.dismiss() }
             return event
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, self?.panel?.isVisible == true {
-                self?.dismiss()
-                return nil
-            }
-            return event
+            guard let self, event.keyCode == 53, self.panel?.isVisible == true else { return event }
+            // 框选层在场时把 Esc 交给它，取消后由 onCancelled 收起 HUD
+            if SelectionController.shared.isActive { return event }
+            self.cancelFlow()
+            return nil
         }
     }
 
@@ -140,7 +168,7 @@ private struct ScreenshotHUDView: View {
 
             divider
 
-            HUDPillButton(title: L("区域截图"), icon: .scan, style: .secondary) { onAction(.region) }
+            HUDPillButton(title: L("区域截图"), icon: .scan, style: .accentBlue) { onAction(.region) }
             HUDPillButton(title: L("全屏截图"), icon: .maximize, style: .secondary) { onAction(.fullScreen) }
             HUDPillButton(title: L("窗口截图"), icon: .square, style: .secondary) { onAction(.window) }
             HUDPillButton(title: L("滚动截屏"), icon: .arrowUp, style: .secondary) { onAction(.scrolling) }
