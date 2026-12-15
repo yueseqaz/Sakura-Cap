@@ -4,6 +4,8 @@ import CryptoKit
 /// 图床服务类型
 enum ImageHostProvider: String, CaseIterable, Identifiable {
     case s3
+    case minio
+    case oss
     case github
     case custom
 
@@ -11,6 +13,8 @@ enum ImageHostProvider: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .s3: return L("S3 兼容")
+        case .minio: return "MinIO"
+        case .oss: return L("阿里云 OSS")
         case .github: return L("GitHub 仓库")
         case .custom: return L("自定义接口")
         }
@@ -50,7 +54,7 @@ enum ImageHostError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConfigured: return L("图床未配置完整，请到 设置 → 图床 检查")
-        case .badEndpoint: return L("Endpoint 格式不对，应形如 https://xxx.r2.cloudflarestorage.com")
+        case .badEndpoint: return L("Endpoint 格式不对，请填写完整地址，例如 https://example.com")
         case .http(let status, let body):
             let snippet = body.count > 160 ? String(body.prefix(160)) + "…" : body
             return String(format: L("服务端返回 %d：%@"), status, snippet)
@@ -72,6 +76,14 @@ enum ImageHost {
             return !s.imageHostS3Endpoint.isEmpty && !s.imageHostS3Bucket.isEmpty
                 && !s.imageHostS3AccessKeyID.isEmpty && !s.imageHostS3SecretKey.isEmpty
                 && !s.imageHostS3PublicPrefix.isEmpty
+        case .minio:
+            return !s.imageHostMinioEndpoint.isEmpty && !s.imageHostMinioBucket.isEmpty
+                && !s.imageHostMinioAccessKeyID.isEmpty && !s.imageHostMinioSecretKey.isEmpty
+                && !s.imageHostMinioPublicPrefix.isEmpty
+        case .oss:
+            return !s.imageHostOSSEndpoint.isEmpty && !s.imageHostOSSBucket.isEmpty
+                && !s.imageHostOSSAccessKeyID.isEmpty && !s.imageHostOSSSecretKey.isEmpty
+                && !s.imageHostOSSPublicPrefix.isEmpty
         case .github:
             return !s.imageHostGitHubRepo.isEmpty && !s.imageHostGitHubToken.isEmpty
         case .custom:
@@ -81,10 +93,30 @@ enum ImageHost {
 
     /// 上传 PNG 数据，成功返回公开链接
     static func upload(png: Data) async throws -> String {
-        let s = AppSettings.shared
+        try await upload(png: png, settings: AppSettings.shared)
+    }
+
+    /// 可注入设置的上传入口（离线回归与探针使用）
+    static func upload(png: Data, settings s: AppSettings) async throws -> String {
         let key = expandPattern(s.imageHostPathPattern) + ".png"
         switch s.imageHostProvider {
-        case .s3: return try await s3Put(data: png, key: key, settings: s)
+        case .s3:
+            return try await s3Put(
+                data: png, key: key,
+                endpoint: s.imageHostS3Endpoint, region: s.imageHostS3Region.isEmpty ? "auto" : s.imageHostS3Region,
+                bucket: s.imageHostS3Bucket, accessKeyID: s.imageHostS3AccessKeyID,
+                secretKey: s.imageHostS3SecretKey, publicPrefix: s.imageHostS3PublicPrefix
+            )
+        case .minio:
+            return try await s3Put(
+                data: png, key: key,
+                endpoint: s.imageHostMinioEndpoint,
+                region: s.imageHostMinioRegion.isEmpty ? "us-east-1" : s.imageHostMinioRegion,
+                bucket: s.imageHostMinioBucket, accessKeyID: s.imageHostMinioAccessKeyID,
+                secretKey: s.imageHostMinioSecretKey, publicPrefix: s.imageHostMinioPublicPrefix
+            )
+        case .oss:
+            return try await ossPut(data: png, key: key, settings: s)
         case .github: return try await githubPut(data: png, key: key, settings: s)
         case .custom: return try await customPost(data: png, filename: key, settings: s)
         }
@@ -120,13 +152,16 @@ enum ImageHost {
 
     // MARK: - S3 兼容（SigV4，path-style）
 
-    private static func s3Put(data: Data, key: String, settings s: AppSettings) async throws -> String {
-        guard let endpoint = URL(string: s.imageHostS3Endpoint.trimmingCharacters(in: .whitespaces)),
+    private static func s3Put(
+        data: Data, key: String,
+        endpoint endpointString: String, region: String, bucket bucketString: String,
+        accessKeyID: String, secretKey: String, publicPrefix: String
+    ) async throws -> String {
+        guard let endpoint = URL(string: endpointString.trimmingCharacters(in: .whitespaces)),
               let host = endpoint.host?.lowercased(),
-              !s.imageHostS3Bucket.isEmpty else { throw ImageHostError.badEndpoint }
-        let bucket = s.imageHostS3Bucket.trimmingCharacters(in: .whitespaces)
-        let region = s.imageHostS3Region.trimmingCharacters(in: .whitespaces)
-        let regionUsed = region.isEmpty ? "auto" : region
+              !bucketString.trimmingCharacters(in: .whitespaces).isEmpty else { throw ImageHostError.badEndpoint }
+        let bucket = bucketString.trimmingCharacters(in: .whitespaces)
+        let regionUsed = region.trimmingCharacters(in: .whitespaces).isEmpty ? "auto" : region.trimmingCharacters(in: .whitespaces)
 
         let port = endpoint.port.map { ":\($0)" } ?? ""
         let hostHeader = host + port
@@ -152,7 +187,7 @@ enum ImageHost {
         let scope = "\(dateStamp)/\(regionUsed)/s3/aws4_request"
         let stringToSign = "AWS4-HMAC-SHA256\n\(amzDate)\n\(scope)\n\(sha256Hex(Data(canonicalRequest.utf8)))"
 
-        let kSecret = Data("AWS4\(s.imageHostS3SecretKey)".utf8)
+        let kSecret = Data("AWS4\(secretKey)".utf8)
         let kDate = hmac(kSecret, Data(dateStamp.utf8))
         let kRegion = hmac(kDate, Data(regionUsed.utf8))
         let kService = hmac(kRegion, Data("s3".utf8))
@@ -162,7 +197,7 @@ enum ImageHost {
         var request = URLRequest(url: requestURL)
         request.httpMethod = "PUT"
         request.httpBody = data
-        request.setValue("AWS4-HMAC-SHA256 Credential=\(s.imageHostS3AccessKeyID)/\(scope), SignedHeaders=\(signedHeaders), Signature=\(signature)", forHTTPHeaderField: "Authorization")
+        request.setValue("AWS4-HMAC-SHA256 Credential=\(accessKeyID.trimmingCharacters(in: .whitespaces))/\(scope), SignedHeaders=\(signedHeaders), Signature=\(signature)", forHTTPHeaderField: "Authorization")
         request.setValue(amzDate, forHTTPHeaderField: "x-amz-date")
         request.setValue(payloadHash, forHTTPHeaderField: "x-amz-content-sha256")
         request.setValue("image/png", forHTTPHeaderField: "Content-Type")
@@ -173,7 +208,58 @@ enum ImageHost {
         guard (200..<300).contains(http.statusCode) else {
             throw ImageHostError.http(status: http.statusCode, body: String(data: bodyData, encoding: .utf8) ?? "")
         }
-        let prefix = s.imageHostS3PublicPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = publicPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return "\(prefix)/\(key)"
+    }
+
+    // MARK: - 阿里云 OSS（原生 V1 签名）
+
+    private static func ossPut(data: Data, key: String, settings s: AppSettings) async throws -> String {
+        let bucket = s.imageHostOSSBucket.trimmingCharacters(in: .whitespaces)
+        guard let endpoint = URL(string: s.imageHostOSSEndpoint.trimmingCharacters(in: .whitespaces)),
+              let baseHost = endpoint.host?.lowercased(), !bucket.isEmpty else {
+            throw ImageHostError.badEndpoint
+        }
+        let port = endpoint.port.map { ":\($0)" } ?? ""
+        let endpointHost = baseHost + port
+        let host = endpointHost.hasPrefix("\(bucket).") ? endpointHost : "\(bucket).\(endpointHost)"
+        let scheme = endpoint.scheme?.lowercased() == "http" ? "http" : "https"
+        let encodedKey = key.split(separator: "/", omittingEmptySubsequences: false)
+            .map { uriEncode(String($0)) }.joined(separator: "/")
+        guard let requestURL = URL(string: "\(scheme)://\(host)/\(encodedKey)") else {
+            throw ImageHostError.badEndpoint
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let date = formatter.string(from: Date())
+        let token = s.imageHostOSSSecurityToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let authorization = ossAuthorization(
+            accessKeyID: s.imageHostOSSAccessKeyID.trimmingCharacters(in: .whitespaces),
+            secretKey: s.imageHostOSSSecretKey,
+            bucket: bucket,
+            key: key,
+            date: date,
+            token: token
+        )
+
+        var request = URLRequest(url: requestURL)
+        request.httpMethod = "PUT"
+        request.httpBody = data
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.setValue(date, forHTTPHeaderField: "Date")
+        request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { request.setValue(token, forHTTPHeaderField: "x-oss-security-token") }
+        request.timeoutInterval = 60
+
+        let (bodyData, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw ImageHostError.badEndpoint }
+        guard (200..<300).contains(http.statusCode) else {
+            throw ImageHostError.http(status: http.statusCode, body: String(data: bodyData, encoding: .utf8) ?? "")
+        }
+        let prefix = s.imageHostOSSPublicPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return "\(prefix)/\(key)"
     }
@@ -283,6 +369,20 @@ enum ImageHost {
             }
         }
         throw ImageHostError.noURLInResponse
+    }
+
+    /// 阿里云 OSS V1 签名头（PUT image/png，供上传与离线回归共用）
+    static func ossAuthorization(
+        accessKeyID: String, secretKey: String, bucket: String, key: String,
+        date: String, token: String
+    ) -> String {
+        let canonicalOSSHeaders = token.isEmpty ? "" : "x-oss-security-token:\(token)\n"
+        let stringToSign = "PUT\n\nimage/png\n\(date)\n\(canonicalOSSHeaders)/\(bucket)/\(key)"
+        let mac = HMAC<Insecure.SHA1>.authenticationCode(
+            for: Data(stringToSign.utf8),
+            using: SymmetricKey(data: Data(secretKey.utf8))
+        )
+        return "OSS \(accessKeyID):\(Data(mac).base64EncodedString())"
     }
 
     // MARK: - 摘要工具

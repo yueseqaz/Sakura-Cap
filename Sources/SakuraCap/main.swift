@@ -11,6 +11,9 @@ if CommandLine.arguments.contains("--check-accessibility-granted") {
     exit(CGPreflightPostEventAccess() ? 0 : 1)
 }
 
+// 图床上传探针：用于本地 mock 服务回归，不启动 AppKit。
+if ImageHostProbe.runIfRequested() { exit(0) }
+
 // MCP stdio 模式：由主程序直接提供本地 MCP 协议（工具清单在 app 内，调用转发给运行中的实例）。
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--mcp" {
     exit(MCPServer.run())

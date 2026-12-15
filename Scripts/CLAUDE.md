@@ -19,6 +19,7 @@ members:
   verify_coordinates.swift: 坐标、本地化、滚动匹配与更新元数据断言。
   verify_dmg.sh: 挂载并校验安装包、签名与更新流程。
   verify_hud_centering.sh: 录制 HUD 各状态居中回归（无需屏幕录制授权，CI 可跑）。
+  verify_image_host.py: 本地 mock 服务回归 MinIO(S3) 与阿里云 OSS 上传请求及签名。
   verify_image_stitch.sh: 编译并运行中英文图片拼接回归。
   verify_image_stitch.swift: 拼接布局、导出与工具窗口断言。
   verify_inline_screenshot.sh: 编译并运行中英文截图、共享选色与水印回归。

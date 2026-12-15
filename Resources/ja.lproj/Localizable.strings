@@ -768,6 +768,11 @@
 "图床类型" = "画像ホストの種類";
 "S3 兼容" = "S3 互換";
 "自定义接口" = "カスタム API";
+"阿里云 OSS" = "Alibaba Cloud OSS";
+"安全令牌（STS，可选）" = "セキュリティトークン（STS、任意）";
+"Endpoint 格式不对，请填写完整地址，例如 https://example.com" = "Endpoint の形式が正しくありません。https://example.com のような完全なアドレスを入力してください";
+"适用于自建 MinIO（S3 路径风格）。Endpoint 支持 http:// 和内网地址，Region 默认 us-east-1；公开 URL 前缀填桶的公开访问地址或绑定的 CDN 域名，不是上传接口。" = "セルフホストの MinIO（S3 パススタイル）に対応します。Endpoint は http:// や LAN アドレスも使用でき、Region の既定値は us-east-1 です。公開 URL プレフィックスにはバケットの公開アドレスまたは CDN ドメインを入力します（アップロード先ではありません）。";
+"适用于阿里云 OSS，使用原生 OSS 签名上传（PUT）。Endpoint 填 OSS 地域地址，使用 STS 临时凭证时再填安全令牌；公开 URL 前缀填桶的公开域名或绑定的 CDN 地址。" = "Alibaba Cloud OSS に対応し、OSS ネイティブ署名の PUT アップロードを使用します。Endpoint には OSS リージョンのアドレスを、STS の一時認証情報を使う場合のみセキュリティトークンを、公開 URL プレフィックスにはバケットの公開ドメインまたは CDN アドレスを入力してください。";
 "纯链接" = "プレーン URL";
 "Markdown 图片" = "Markdown 画像";
 "HTML 图片" = "HTML 画像";

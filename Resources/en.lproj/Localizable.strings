@@ -768,6 +768,11 @@
 "图床类型" = "Image host type";
 "S3 兼容" = "S3-compatible";
 "自定义接口" = "Custom API";
+"阿里云 OSS" = "Alibaba Cloud OSS";
+"安全令牌（STS，可选）" = "Security Token (STS, optional)";
+"Endpoint 格式不对，请填写完整地址，例如 https://example.com" = "Invalid endpoint; enter a complete address such as https://example.com";
+"适用于自建 MinIO（S3 路径风格）。Endpoint 支持 http:// 和内网地址，Region 默认 us-east-1；公开 URL 前缀填桶的公开访问地址或绑定的 CDN 域名，不是上传接口。" = "Works with self-hosted MinIO (S3 path-style). The endpoint supports http:// and LAN addresses; Region defaults to us-east-1. The public URL prefix is the bucket's public address or a bound CDN domain, not the upload endpoint.";
+"适用于阿里云 OSS，使用原生 OSS 签名上传（PUT）。Endpoint 填 OSS 地域地址，使用 STS 临时凭证时再填安全令牌；公开 URL 前缀填桶的公开域名或绑定的 CDN 地址。" = "Works with Alibaba Cloud OSS using native OSS signed PUT uploads. Set Endpoint to the OSS region endpoint, fill the security token only when using STS temporary credentials, and set the public URL prefix to the bucket's public domain or bound CDN address.";
 "纯链接" = "Plain URL";
 "Markdown 图片" = "Markdown image";
 "HTML 图片" = "HTML image";

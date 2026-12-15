@@ -421,6 +421,48 @@ struct PanelView: View {
                         TextField("https://cdn.example.com", text: $settings.imageHostS3PublicPrefix)
                     }
                     footnote("适用于 Cloudflare R2 / MinIO / 各云厂商的 S3 兼容接口（路径风格）。Region 填 auto 或实际区域。公开 URL 前缀是拼接访问链接用的地址（如绑定的 CDN 或桶的公开域名），不是上传接口。")
+                case .minio:
+                    fieldRow("Endpoint") {
+                        TextField("http://192.168.1.10:9000", text: $settings.imageHostMinioEndpoint)
+                    }
+                    settingPair(
+                        fieldRow("Region") {
+                            TextField("us-east-1", text: $settings.imageHostMinioRegion)
+                        },
+                        fieldRow("存储桶") {
+                            TextField("my-bucket", text: $settings.imageHostMinioBucket)
+                        })
+                    fieldRow("Access Key ID") {
+                        TextField("", text: $settings.imageHostMinioAccessKeyID)
+                    }
+                    fieldRow("Secret Access Key") {
+                        SecureField("", text: $settings.imageHostMinioSecretKey)
+                    }
+                    fieldRow("公开 URL 前缀") {
+                        TextField("http://192.168.1.10:9000/my-bucket", text: $settings.imageHostMinioPublicPrefix)
+                    }
+                    footnote("适用于自建 MinIO（S3 路径风格）。Endpoint 支持 http:// 和内网地址，Region 默认 us-east-1；公开 URL 前缀填桶的公开访问地址或绑定的 CDN 域名，不是上传接口。")
+                case .oss:
+                    fieldRow("Endpoint") {
+                        TextField("https://oss-cn-hangzhou.aliyuncs.com", text: $settings.imageHostOSSEndpoint)
+                    }
+                    settingPair(
+                        fieldRow("存储桶") {
+                            TextField("my-bucket", text: $settings.imageHostOSSBucket)
+                        },
+                        fieldRow("安全令牌（STS，可选）") {
+                            SecureField("", text: $settings.imageHostOSSSecurityToken)
+                        })
+                    fieldRow("Access Key ID") {
+                        TextField("", text: $settings.imageHostOSSAccessKeyID)
+                    }
+                    fieldRow("Secret Access Key") {
+                        SecureField("", text: $settings.imageHostOSSSecretKey)
+                    }
+                    fieldRow("公开 URL 前缀") {
+                        TextField("https://cdn.example.com", text: $settings.imageHostOSSPublicPrefix)
+                    }
+                    footnote("适用于阿里云 OSS，使用原生 OSS 签名上传（PUT）。Endpoint 填 OSS 地域地址，使用 STS 临时凭证时再填安全令牌；公开 URL 前缀填桶的公开域名或绑定的 CDN 地址。")
                 case .github:
                     fieldRow("仓库") {
                         TextField("owner/repo", text: $settings.imageHostGitHubRepo)

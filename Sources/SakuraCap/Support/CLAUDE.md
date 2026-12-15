@@ -10,7 +10,8 @@ members:
   CoreImports.swift: SakuraCapCore 的应用目标导出桥接。
   FileName.swift: 文件名模板、重名序号和不覆盖写入。
   FocusMode.swift: 用户快捷指令与专注模式开关桥接。
-  ImageHost.swift: 图床配置与上传，适配 S3、GitHub 和自定义接口。
+  ImageHost.swift: 图床配置与上传，适配 S3/MinIO、阿里云 OSS、GitHub 和自定义接口。
+  ImageHostProbe.swift: --image-host-probe 命令行上传探针，供本地 mock 服务回归。
   ModalAlert.swift: 模态确认入口，按文档或覆盖层选择呈现层级。
   OutputDirectoryPicker.swift: 录制、截图及导出的共享目录选择、验证与记忆。
   SoundCue.swift: 录制开始和结束提示音入口。
