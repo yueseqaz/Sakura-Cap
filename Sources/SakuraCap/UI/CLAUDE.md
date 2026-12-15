@@ -23,7 +23,7 @@ members:
   PanelView.swift: 设置主视图，组合导航、录制、权限及共享选色入口。
   PanelView+Services.swift: 翻译与 MiMo 设置，承载密钥、音色、风格和试听。
   PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
-  RecordingHUD.swift: 录制控制条，承载准备状态、录制方式选择、设备菜单与录制命令。
+  RecordingHUD.swift: 录制控制条，承载准备状态、录制方式、帧率/分辨率、设备菜单与录制命令。
   RegionSelection/: 录制区域、窗口和显示器的可视化选择层。
   SettingsAppearance.swift: 界面颜色令牌、控件样式与动态外观表面。
   StatusItemController.swift: 菜单栏入口，路由采集、编辑、设置和工具命令。

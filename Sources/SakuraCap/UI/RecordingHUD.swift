@@ -213,6 +213,7 @@ private struct RecordingHUDView: View {
                 recordingModeSelector
                 Rectangle().fill(HUDChrome.divider).frame(width: 1, height: 16)
                 inputToggles
+                fpsPicker
                 resolutionPicker
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.cancelArmed() }
                 HUDPillButton(title: L("开始录制"), icon: .play, style: .accentBlue, isDisabled: !controller.targetChosen) { controller.start() }
@@ -271,6 +272,22 @@ private struct RecordingHUDView: View {
         ) {
             StatusItemController.sharedController?.chooseRecordingMode(mode)
         }
+    }
+
+    private var fpsPicker: some View {
+        HStack(spacing: 4) {
+            LucideImage(.circleDot, size: 11)
+                .foregroundStyle(HUDChrome.secondaryText)
+            Picker("", selection: $settings.fps) {
+                ForEach(FPSOption.allCases) { fps in
+                    Text(fps.label).tag(fps)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .help(L("帧率"))
     }
 
     private var resolutionPicker: some View {
