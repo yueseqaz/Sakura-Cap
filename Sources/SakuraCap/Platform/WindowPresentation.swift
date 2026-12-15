@@ -11,6 +11,28 @@ enum WindowPresentation {
     private static let windows = NSHashTable<NSWindow>.weakObjects()
     private static let menuActions = WindowMenuActions()
 
+    /// 统一的浮窗层级表：普通窗口 < 提示/工具 < 录制 HUD < 截屏/框选层。
+    enum Levels {
+        static let normal = NSWindow.Level.normal
+        static let floating = NSWindow.Level.floating
+        static let scrollingHUD = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        static let toast = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 5)
+        static let countdown = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
+        static let recordingHUD = NSWindow.Level.screenSaver
+        static let recordingOverlay = NSWindow.Level.screenSaver
+        static let captureOverlay = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        static let captureChrome = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        static let captureToast = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 4)
+        static let audioHUD = NSWindow.Level.statusBar
+    }
+
+    /// 统一的窗口呈现入口：夹回当前屏幕 → 激活应用 → 置前并成为 key window。
+    static func present(_ window: NSWindow) {
+        clampToVisibleScreen(window)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     static func configure(_ window: NSWindow, supportsFullScreen: Bool = false, allowsPinning: Bool = true) {
         guard !windows.contains(window) else { return }
         windows.add(window)

@@ -56,7 +56,7 @@ final class CountdownWindow: NSWindow {
         isOpaque = false
         backgroundColor = .clear
         // 置于 RecordingHUD (.screenSaver) 之下，让取消按钮始终清晰可点
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1)
+        level = WindowPresentation.Levels.countdown
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // The writer is armed only after the countdown is dismissed.

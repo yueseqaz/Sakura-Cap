@@ -22,7 +22,7 @@ final class IndicatorWindow: NSWindow {
         super.init(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        level = .screenSaver + 1
+        level = WindowPresentation.Levels.recordingOverlay
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         // 关键：.none 会被 ScreenCaptureKit 排除出录制。SCK 只需“可读”权限，

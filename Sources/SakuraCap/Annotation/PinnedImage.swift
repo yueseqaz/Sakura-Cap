@@ -46,7 +46,7 @@ final class PinnedImageWindow: NSWindow {
         backgroundColor = .clear
         hasShadow = true
         isReleasedWhenClosed = false
-        level = .floating
+        level = WindowPresentation.Levels.floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly // 可用于录制里当参考图
         isMovableByWindowBackground = true

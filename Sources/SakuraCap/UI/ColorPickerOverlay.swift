@@ -290,7 +290,7 @@ final class ColorPickerOverlayWindow: NSWindow {
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        level = .screenSaver + 1
+        level = WindowPresentation.Levels.captureOverlay
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly
         hasShadow = false

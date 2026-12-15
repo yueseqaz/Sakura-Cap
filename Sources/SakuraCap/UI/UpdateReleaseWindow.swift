@@ -26,6 +26,7 @@ final class UpdateReleaseWindow: NSWindowController {
 
     private func present(activate: Bool) {
         guard let window else { return }
+        WindowPresentation.clampToVisibleScreen(window)
         if activate {
             NSApp.activate(ignoringOtherApps: true)
         }

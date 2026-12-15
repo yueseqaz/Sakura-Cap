@@ -188,7 +188,7 @@ final class RegionFrameOverlay {
                               defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.level = .screenSaver + 2
+        window.level = WindowPresentation.Levels.captureChrome
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.ignoresMouseEvents = true
         window.hasShadow = false
@@ -226,7 +226,7 @@ final class SelectionOverlayWindow: NSWindow {
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        level = .screenSaver + 1
+        level = WindowPresentation.Levels.captureOverlay
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly
         hasShadow = false

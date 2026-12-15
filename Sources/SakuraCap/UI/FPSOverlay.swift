@@ -73,7 +73,7 @@ final class FPSOverlay {
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.level = .screenSaver
+        window.level = WindowPresentation.Levels.recordingHUD
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.ignoresMouseEvents = true
         // This is intentionally a capture-visible overlay when enabled.

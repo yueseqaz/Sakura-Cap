@@ -63,6 +63,7 @@ final class ScrollingCapture {
     private var settledAutoScrollStill: CGImage?
     private var autoPreviousMouseLocation: CGPoint?
     private var autoWarpedMouseLocation: CGPoint?
+    private var autoPreviousFrontmostApp: NSRunningApplication?
 
     private var pendingScrollDistancePoints: CGFloat = 0
     private var pendingScrollDirection: Int?
@@ -713,6 +714,7 @@ final class ScrollingCapture {
             return
         }
         // 把光标送到选区安全内部并激活下面的目标应用，避免滚轮事件落空或落到别处
+        autoPreviousFrontmostApp = NSWorkspace.shared.frontmostApplication
         autoPreviousMouseLocation = NSEvent.mouseLocation
         let safePoint = ScrollingCaptureAutoScrollPolicy.safeInteriorTargetPoint(in: regionAppKitRect)
         autoWarpedMouseLocation = safePoint
@@ -1005,6 +1007,14 @@ final class ScrollingCapture {
         autoWarpedMouseLocation = nil
     }
 
+    private func restoreAutoFocusAfterIfNeeded() {
+        guard let app = autoPreviousFrontmostApp else { return }
+        autoPreviousFrontmostApp = nil
+        guard !app.isTerminated,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        app.activate(options: [.activateIgnoringOtherApps])
+    }
+
     private func stopAutoScrolling(
         reason: ScrollingCaptureAutoScrollStopReason = .userToggle,
         switchToManual: Bool = true
@@ -1117,6 +1127,7 @@ final class ScrollingCapture {
 
     private func cleanupSession() {
         restoreCursorAfterAutoIfNeeded()
+        restoreAutoFocusAfterIfNeeded()
         autoScrollTask?.cancel()
         autoScrollTask = nil
         autoScrollTaskID = nil

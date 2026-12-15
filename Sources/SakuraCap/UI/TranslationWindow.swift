@@ -94,7 +94,6 @@ final class TranslationPresenter {
     /// 打开翻译窗口；original 非空则回填并（autoTranslate 时）立即翻译
     @discardableResult
     func present(original: String = "", autoTranslate: Bool = false) -> TranslationViewModel {
-        NSApp.activate(ignoringOtherApps: true)
         // 已有窗口则复用：回填原文并翻译，避免开一堆窗口
         if let model = reuseExisting() {
             model.original = original
@@ -113,8 +112,7 @@ final class TranslationPresenter {
         window.contentView = NSHostingView(rootView: TranslationView(model: model))
         model.onClose = { [weak window] in window?.close() }
         window.center()
-        WindowPresentation.clampToVisibleScreen(window)
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
         windows.append(window)
         let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                            object: window, queue: .main) { [weak self] note in
@@ -133,8 +131,7 @@ final class TranslationPresenter {
     private func reuseExisting() -> TranslationViewModel? {
         guard let window = windows.last,
               let hosting = window.contentView as? NSHostingView<TranslationView> else { return nil }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
         return hosting.rootView.model
     }
 }

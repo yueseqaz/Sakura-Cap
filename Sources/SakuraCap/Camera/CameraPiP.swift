@@ -538,7 +538,7 @@ private final class CameraPiPWindow: NSWindow {
                    styleMask: [.borderless, .resizable], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        level = .screenSaver
+        level = WindowPresentation.Levels.recordingHUD
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly // 与按键显示同理：会被录进画面
         hasShadow = true

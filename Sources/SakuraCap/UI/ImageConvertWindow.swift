@@ -55,10 +55,8 @@ final class ImageConvertToolController: NSObject {
     }
 
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
         if let window {
-            WindowPresentation.clampToVisibleScreen(window)
-            window.makeKeyAndOrderFront(nil)
+            WindowPresentation.present(window)
             refreshUI()
             return
         }

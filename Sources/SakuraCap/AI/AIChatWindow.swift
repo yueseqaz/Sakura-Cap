@@ -260,12 +260,10 @@ final class AIChatPresenter {
     }
 
     private func present(model: AIChatViewModel) {
-        NSApp.activate(ignoringOtherApps: true)
         self.model = model
         if let window, let host {
             host.model = model
-            WindowPresentation.clampToVisibleScreen(window)
-            window.makeKeyAndOrderFront(nil)
+            WindowPresentation.present(window)
             return
         }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 900)
@@ -283,6 +281,7 @@ final class AIChatPresenter {
         self.host = host
         window.contentView = NSHostingView(rootView: AIChatHostView(host: host))
         window.center()
+        WindowPresentation.clampToVisibleScreen(window)
         Motion.fadeInWindow(window, finalOrigin: window.frame.origin, duration: Motion.fast, makeKey: true)
         self.window = window
     }
@@ -801,7 +800,6 @@ final class AIChatImageViewer {
     private var window: NSWindow?
 
     func show(_ image: CGImage, title: String = "") {
-        NSApp.activate(ignoringOtherApps: true)
         window?.close()
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let width = min(screen.width * 0.6, max(320, CGFloat(image.width) + 48))
@@ -818,7 +816,7 @@ final class AIChatImageViewer {
         imageView.autoresizingMask = [.width, .height]
         window.contentView = imageView
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
         self.window = window
     }
 }

@@ -111,7 +111,7 @@ final class PermissionDragGuide {
     private func makePanel(for kind: OnboardingPermissionCenter.Kind) -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.panelSize),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .floating
+        panel.level = WindowPresentation.Levels.floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

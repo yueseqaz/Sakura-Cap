@@ -25,10 +25,8 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
     private var historyPreviews: [UUID: Int] = [:]
 
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
         if let window {
-            WindowPresentation.clampToVisibleScreen(window)
-            window.makeKeyAndOrderFront(nil)
+            WindowPresentation.present(window)
             return
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),

@@ -23,6 +23,7 @@ final class AnnotationEditorController: NSObject {
             self?.editors.removeAll { $0 === window }
         }
         editors.append(editor)
+        WindowPresentation.clampToVisibleScreen(editor)
         Motion.fadeInWindow(editor, finalOrigin: editor.frame.origin, duration: Motion.fast, makeKey: true)
         onReady?(editor)
         return editor

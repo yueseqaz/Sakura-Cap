@@ -155,7 +155,7 @@ final class KeyDisplayWindow: NSWindow {
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        level = .screenSaver + 1
+        level = WindowPresentation.Levels.recordingOverlay
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly // 与点击指示同理：可被 SCK 录进视频

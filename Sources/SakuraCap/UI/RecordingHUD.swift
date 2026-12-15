@@ -118,7 +118,7 @@ final class RecordingHUDController {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.level = .screenSaver
+        window.level = WindowPresentation.Levels.recordingHUD
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.sharingType = .none // 控制条绝不进入录制
         window.isMovableByWindowBackground = true

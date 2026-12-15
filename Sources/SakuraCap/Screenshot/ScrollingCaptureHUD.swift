@@ -39,7 +39,7 @@ final class ScrollingHUDWindow: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        level = WindowPresentation.Levels.scrollingHUD
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
         isMovableByWindowBackground = true
@@ -219,7 +219,7 @@ final class ScrollingPreviewWindow: NSWindow {
         isOpaque = false
         backgroundColor = NSColor.black.withAlphaComponent(0.35)
         hasShadow = true
-        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+        level = WindowPresentation.Levels.scrollingHUD
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
         ignoresMouseEvents = true

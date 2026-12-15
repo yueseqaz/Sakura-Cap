@@ -152,7 +152,7 @@ final class Toast {
         toastWindow.isOpaque = false
         toastWindow.backgroundColor = .clear
         toastWindow.hasShadow = true
-        toastWindow.level = level ?? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 5)
+        toastWindow.level = level ?? WindowPresentation.Levels.toast
         toastWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         toastWindow.ignoresMouseEvents = !hasAction
         toastWindow.sharingType = .readOnly

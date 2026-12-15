@@ -70,7 +70,7 @@ final class ScreenAnnotationController: NSObject {
             overlay.isOpaque = false
             overlay.backgroundColor = .clear
             overlay.hasShadow = false
-            overlay.level = .screenSaver
+            overlay.level = WindowPresentation.Levels.recordingOverlay
             overlay.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             overlay.sharingType = .readOnly
             overlay.contentView = canvas
@@ -258,7 +258,7 @@ final class ScreenAnnotationController: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .screenSaver + 1
+        panel.level = WindowPresentation.Levels.captureOverlay
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.sharingType = .readOnly
         panel.isMovableByWindowBackground = true

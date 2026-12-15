@@ -123,7 +123,7 @@ final class InlineScreenshotController: NSObject {
             window.isOpaque = true
             window.backgroundColor = .black
             window.hasShadow = false
-            window.level = .screenSaver + 1
+            window.level = WindowPresentation.Levels.captureOverlay
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             window.contentView = view
             view.onSelectionChanged = { [weak self, weak view] in
@@ -198,7 +198,7 @@ final class InlineScreenshotController: NSObject {
             if self.hiddenControls, let level = activeView?.window?.level {
                 Toast.show(title: L("已隐藏工具栏"),
                            detail: L("按 Tab 键可随时恢复"),
-                           level: NSWindow.Level(rawValue: level.rawValue + 3))
+                           level: WindowPresentation.Levels.captureToast)
             }
             return nil
         }
@@ -220,7 +220,7 @@ final class InlineScreenshotController: NSObject {
             commands.isValid = { [weak self, weak view] in self?.sessionID == session && self?.activeView === view }
             commands.notify = { [weak view] title, detail in
                 Toast.show(title: title, detail: detail,
-                           level: NSWindow.Level(rawValue: (view?.window?.level.rawValue ?? NSWindow.Level.floating.rawValue) + 3))
+                           level: WindowPresentation.Levels.captureToast)
             }
             commands.recognitionBounds = { [weak view] in view?.pixelSelection }
             commands.onChange = { [weak self] in self?.refreshControls() }
@@ -431,7 +431,7 @@ final class InlineScreenshotController: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .screenSaver + 2
+        panel.level = WindowPresentation.Levels.captureChrome
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
         let background = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))

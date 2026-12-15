@@ -396,10 +396,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     // MARK: - 设置窗口
 
     func showSettings() {
-        NSApp.activate(ignoringOtherApps: true)
         let window = ensureSettingsWindow()
-        WindowPresentation.clampToVisibleScreen(window)
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
     }
 
     static func showSettings(section: String) {

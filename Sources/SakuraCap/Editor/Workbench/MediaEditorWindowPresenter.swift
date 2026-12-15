@@ -71,9 +71,7 @@ final class MediaEditorWindowPresenter: NSObject, NSWindowDelegate {
 
     func show(url: URL, origin: TrimOrigin, kind: Kind, clicks: [RecordedClick] = []) {
         if let existing = entries.first(where: { $0.model.sourceURL.standardizedFileURL == url.standardizedFileURL }) {
-            NSApp.activate(ignoringOtherApps: true)
-            WindowPresentation.clampToVisibleScreen(existing.window)
-            existing.window.makeKeyAndOrderFront(nil)
+            WindowPresentation.present(existing.window)
             return
         }
         let model = WorkbenchViewModel(url: url)
@@ -100,9 +98,7 @@ final class MediaEditorWindowPresenter: NSObject, NSWindowDelegate {
             return self.handleKey(event, model: model, kind: kind)
         }
         entries.append((window, model, kind))
-        NSApp.activate(ignoringOtherApps: true)
-        WindowPresentation.clampToVisibleScreen(window)
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
 
         observe(window: window, kind: kind)
     }

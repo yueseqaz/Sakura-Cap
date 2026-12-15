@@ -45,7 +45,7 @@ final class AudioHUDController {
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isFloatingPanel = true
-        panel.level = .statusBar
+        panel.level = WindowPresentation.Levels.audioHUD
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isOpaque = false
         panel.backgroundColor = .clear

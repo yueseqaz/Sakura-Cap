@@ -52,11 +52,9 @@ final class AIHistoryPresenter {
     private let model = AIHistoryViewModel()
 
     func open() {
-        NSApp.activate(ignoringOtherApps: true)
         model.reload()
         if let window {
-            WindowPresentation.clampToVisibleScreen(window)
-        window.makeKeyAndOrderFront(nil)
+            WindowPresentation.present(window)
             return
         }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
@@ -73,7 +71,7 @@ final class AIHistoryPresenter {
         window.minSize = NSSize(width: 680, height: 460)
         window.contentView = NSHostingView(rootView: AIHistoryView(model: model))
         window.center()
-        window.makeKeyAndOrderFront(nil)
+        WindowPresentation.present(window)
         self.window = window
     }
 }
