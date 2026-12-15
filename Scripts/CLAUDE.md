@@ -25,6 +25,7 @@ members:
   verify_inline_screenshot.swift: 截图选区、编辑、窗口置顶与会话生命周期断言。
   verify_localization.py: 核对源码文案、翻译键与格式占位符。
   verify_lucide_icons.py: 核对图标来源、资源、版本与原生调用入口。
+  verify_mcp.py: MCP stdio 协议、工具清单与降级行为回归。
   verify_ocr.sh: 编译并运行文字识别回归。
   verify_ocr.swift: 文字识别结果与失败路径断言。
   verify_recording_start.sh: 录制首帧黑屏回归（需屏幕录制授权，不进 CI）。

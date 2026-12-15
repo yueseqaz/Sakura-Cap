@@ -2,7 +2,7 @@
 
 支持 MCP 本地 `stdio` 服务的外部客户端可以截屏、标注，也可以控制屏幕录制并调用视频工作台进行多段剪辑、画面效果和多格式导出。需要 macOS 14 或更新版本。
 
-MCP 服务随应用一起分发，位于 `Sakura-Cap.app/Contents/MacOS/sakura-cap-mcp`，不需要单独编译。客户端统一通过应用主程序启动：
+MCP 服务内置于应用主程序（`--mcp` 模式），不需要单独编译或安装 Go 等额外依赖。客户端统一通过应用主程序启动：
 
 ```
 命令：/Applications/Sakura-Cap.app/Contents/MacOS/SakuraCap

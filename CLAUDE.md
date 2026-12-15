@@ -6,7 +6,7 @@ directory:
   Resources/: 图标、安装背景与中英日本地化资源
   Config/: 应用标识模板与签名权限
   Scripts/: 构建辅助、原生界面回归与安装包校验
-  MCP/: 可独立构建的截图、录屏与视频剪辑 MCP stdio 服务及接入说明
+  MCP/: 截图、录屏与视频剪辑 MCP stdio 服务的接入说明（服务内置于应用）
   Casks/: Homebrew 分发元数据
   ReleaseNotes/: 各发布版本的说明
   docs/: GitHub Pages 双语官网与开发指南

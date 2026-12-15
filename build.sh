@@ -99,16 +99,6 @@ cp ThirdParty/libwebp/{COPYING,PATENTS,AUTHORS} "$CONTENTS/Resources/ThirdParty/
 mkdir -p "$CONTENTS/Resources/ThirdParty/lucide"
 cp ThirdParty/lucide/{LICENSE,README.md} "$CONTENTS/Resources/ThirdParty/lucide/"
 
-# ---- MCP stdio 服务（--mcp 启动器 exec 它，客户端只需认一个路径）----
-if [ "${SKIP_MCP:-0}" != "1" ]; then
-    if ! command -v go >/dev/null 2>&1; then
-        echo "缺少 Go 工具链：MCP 服务需要 Go 1.25 或更新版本（可设 SKIP_MCP=1 跳过）" >&2
-        exit 1
-    fi
-    echo "==> 构建 MCP stdio 服务"
-    (cd "$SCRIPT_DIR/MCP" && go build -trimpath -ldflags "-s -w" -o "$SCRIPT_DIR/$CONTENTS/MacOS/sakura-cap-mcp" .)
-fi
-
 # ---- 签名 ----
 SIGN_IDENTITY="${SIGN_IDENTITY:-auto}"
 if [ "$SIGN_IDENTITY" = "auto" ]; then
@@ -120,10 +110,6 @@ if [ "$SIGN_IDENTITY" = "auto" ]; then
     fi
 fi
 echo "==> codesign（identity: ${SIGN_IDENTITY}）"
-# 先签嵌套的 MCP helper，再签外层 app（由内向外）
-if [ -f "$CONTENTS/MacOS/sakura-cap-mcp" ]; then
-    codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$CONTENTS/MacOS/sakura-cap-mcp"
-fi
 codesign --force --sign "$SIGN_IDENTITY" \
     --entitlements Config/SakuraCap.entitlements \
     --timestamp=none \

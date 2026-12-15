@@ -6,7 +6,6 @@
 
 ```bash
 ./build.sh          # swift build -c release → 组装 .app → codesign；版本号默认读 Casks 里的已发布版本
-                    # 同时构建 MCP 服务并放进 Contents/MacOS；需要 Go 1.25+（SKIP_MCP=1 可跳过）
 ./run.sh            # 构建并启动；./run.sh --log 附带实时日志
 ./Scripts/package_dmg.sh   # 打包已有 .app → build/Sakura-Cap-版本.dmg；不重编译、不重启应用
 ./Scripts/verify_dmg.sh build/Sakura-Cap-版本.dmg  # 挂载、布局、签名及自动更新兼容性回归

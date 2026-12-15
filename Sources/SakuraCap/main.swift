@@ -1,14 +1,8 @@
 import AppKit
 
-// MCP stdio 模式：把进程交给同目录下的 helper，让客户端只认 app 这一个路径。
+// MCP stdio 模式：由主程序直接提供本地 MCP 协议（工具清单在 app 内，调用转发给运行中的实例）。
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--mcp" {
-    let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/sakura-cap-mcp")
-    var argv: [UnsafeMutablePointer<CChar>?] = [strdup(helper.path)]
-    for argument in CommandLine.arguments.dropFirst(2) { argv.append(strdup(argument)) }
-    argv.append(nil)
-    execv(helper.path, &argv)
-    FileHandle.standardError.write(Data("缺少 MCP 服务：\(helper.path)\n".utf8))
-    exit(1)
+    exit(MCPServer.run())
 }
 
 // Worker mode must exit before creating AppDelegate or scheduling OCR prewarm.
