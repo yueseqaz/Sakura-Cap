@@ -124,17 +124,22 @@ enum StreamPlanner {
             }
         case .region:
             guard let region else { throw RecordingError.noRegion }
-            guard catalog.displays.contains(where: { $0.id == region.displayID }),
+            guard let info = catalog.displays.first(where: { $0.id == region.displayID }),
                   let display = catalog.scDisplay(for: region.displayID) else {
                 throw RecordingError.displayMissing
             }
             let filter = SCContentFilter(display: display, excludingWindows: [])
-            // 区域：交给 SCK 在采集阶段用 sourceRect 裁出选区，避免「整屏采集 + 每帧裁剪」。
-            // 单位约定与 ScreenshotController 的区域截图一致：sourceRect 用点（屏本地、
-            // 左上原点），width/height 用区域原生像素；乘缩放反而会裁错区域。
-            // region.pixelWidth/Height 在选择时就按 CGDisplayMode 换算好了。
-            let native = evenDimensions(region.pixelWidth, region.pixelHeight)
+            // 区域：SCK 的 sourceRect 在 Retina 上会按逻辑点采样再放大到区域像素，
+            // 导致区域录制发糊；这里改为整屏原生像素采集，再在 StreamSession 按像素裁剪。
+            let (scaleX, scaleY) = DisplayPixelMetrics.scale(region.displayID)
+            let native = evenDimensions(Int((region.sckRect.width * scaleX).rounded()),
+                                        Int((region.sckRect.height * scaleY).rounded()))
+            let crop = CGRect(x: region.sckRect.minX * scaleX,
+                              y: region.sckRect.minY * scaleY,
+                              width: CGFloat(native.0),
+                              height: CGFloat(native.1))
             let (w, h) = outputSize(native, resolution: resolution)
+            let (fullWidth, fullHeight) = evenDimensions(info.widthPx, info.heightPx)
             // sckRect 是该屏本地（左上原点）坐标，映射全局点击位置时补上显示器原点
             let displayOrigin = CGDisplayBounds(region.displayID).origin
             let regionBounds = CGRect(origin: CGPoint(x: displayOrigin.x + region.sckRect.minX,
@@ -142,12 +147,13 @@ enum StreamPlanner {
                                       size: region.sckRect.size)
             specs.append(StreamSpec(displayID: region.displayID,
                                     filter: filter,
-                                    config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: region.sckRect,
+                                    config: baseConfig(settings: settings, automation: automation,
+                                                       width: fullWidth, height: fullHeight, source: .zero,
                                                        capturesAudio: systemAudio),
                                     fileURL: fileURL(in: directory, stamp: stamp, suffix: L(" - 区域")),
                                     pixelWidth: w,
                                     pixelHeight: h,
-                                    cropRect: nil,
+                                    cropRect: crop,
                                     capturesSystemAudio: systemAudio,
                                     displayName: "区域",
                                     captureBounds: regionBounds))
