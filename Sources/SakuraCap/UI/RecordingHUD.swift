@@ -215,7 +215,7 @@ private struct RecordingHUDView: View {
                 inputToggles
                 resolutionPicker
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.cancelArmed() }
-                HUDPillButton(title: L("开始录制"), icon: .play, style: .accentBlue) { controller.start() }
+                HUDPillButton(title: L("开始录制"), icon: .play, style: .accentBlue, isDisabled: !controller.targetChosen) { controller.start() }
             case .preparing, .countdown:
                 Circle().fill(Color.orange).frame(width: 7, height: 7)
                 ProgressView().controlSize(.small)
@@ -249,7 +249,8 @@ private struct RecordingHUDView: View {
         .animation(Motion.snappy(reduceMotion), value: controller.state)
     }
 
-    private var selectedRecordingMode: RecordingModeChoice {
+    private var selectedRecordingMode: RecordingModeChoice? {
+        guard controller.targetChosen else { return nil }
         if windowStore.hasPending { return .window }
         return AppSettings.shared.captureMode == .region ? .region : .fullScreen
     }

@@ -69,7 +69,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func populate(_ menu: NSMenu) {
         if controller.state == .ready {
-            menu.addItem(makeItem(L("开始录制"), #selector(menuToggle)))
+            let start = makeItem(L("开始录制"), #selector(menuToggle))
+            start.isEnabled = controller.targetChosen
+            menu.addItem(start)
             menu.addItem(makeItem(L("取消"), #selector(menuCancelArmed)))
             menu.addItem(audioMenuItem())
         } else if controller.state == .recording {
@@ -202,7 +204,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if settings.captureMode == .display, !settings.allDisplaysParallel, let screen = self.screenUnderMouse() {
                 settings.selectedDisplayID = screen.displayID
             }
-            self.controller.arm()
+            self.controller.openHUD()
         }
     }
 
@@ -220,7 +222,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if !AppSettings.shared.allDisplaysParallel, let screen = screenUnderMouse() {
                 AppSettings.shared.selectedDisplayID = screen.displayID
             }
-            if controller.state == .idle { controller.arm() }
+            if controller.state == .ready {
+                controller.confirmTarget()
+            } else if controller.state == .idle {
+                controller.arm()
+            }
         case .region:
             WindowCaptureStore.shared.clear()
             beginSelection(.regionOnly)

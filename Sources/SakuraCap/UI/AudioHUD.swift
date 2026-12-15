@@ -48,7 +48,7 @@ final class AudioHUDController {
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: AudioHUDView.width(for: controller.state), height: 48)
         let origin = NSPoint(x: screen.midX - size.width / 2,
-                             y: screen.maxY - size.height - 12)
+                             y: screen.minY + 24)
         let panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -65,7 +65,6 @@ final class AudioHUDController {
         panel.contentView = content
 
         self.panel = panel
-        Toast.reservedTopInset = 72
         Motion.fadeInWindow(panel,
                             finalOrigin: origin,
                             slideY: Motion.reduceMotion ? 0 : 8,
@@ -74,7 +73,6 @@ final class AudioHUDController {
 
     func hide() {
         cancellables.removeAll()
-        Toast.reservedTopInset = 0
         guard let panel else { return }
         self.panel = nil
         Motion.fadeOutWindow(panel,
@@ -114,7 +112,7 @@ final class AudioHUDView: NSView {
     private var paused = false
 
     static func width(for state: AudioRecorderController.State) -> CGFloat {
-        state == .ready ? 410 : 212
+        state == .ready ? 430 : 212
     }
 
     override init(frame frameRect: NSRect) {
@@ -125,16 +123,13 @@ final class AudioHUDView: NSView {
             action: nil
         )
         super.init(frame: frameRect)
+        appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.cornerRadius = 24
         layer?.masksToBounds = true
-
-        let material = NSVisualEffectView(frame: .zero)
-        material.material = .hudWindow
-        material.blendingMode = .withinWindow
-        material.state = .active
-        material.autoresizingMask = [.width, .height]
-        addSubview(material)
+        layer?.backgroundColor = NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.94).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        layer?.borderWidth = 0.75
 
         dot.wantsLayer = true
         dot.layer?.backgroundColor = NSColor.systemRed.cgColor
@@ -167,6 +162,8 @@ final class AudioHUDView: NSView {
 
         sourceSegmented.controlSize = .small
         sourceSegmented.segmentStyle = .rounded
+        sourceSegmented.appearance = NSAppearance(named: .darkAqua)
+        sourceSegmented.selectedSegment = -1
         sourceSegmented.target = self
         sourceSegmented.action = #selector(sourceChanged)
         sourceSegmented.isHidden = true
@@ -187,9 +184,9 @@ final class AudioHUDView: NSView {
     private func layout(for state: AudioRecorderController.State) {
         if state == .ready {
             sourceSegmented.isHidden = false
-            sourceSegmented.frame = NSRect(x: 130, y: 11, width: 190, height: 26)
-            pauseButton.frame = NSRect(x: 330, y: 10, width: 28, height: 28)
-            stopButton.frame = NSRect(x: 366, y: 10, width: 28, height: 28)
+            sourceSegmented.frame = NSRect(x: 130, y: 11, width: 210, height: 26)
+            pauseButton.frame = NSRect(x: 350, y: 10, width: 28, height: 28)
+            stopButton.frame = NSRect(x: 386, y: 10, width: 28, height: 28)
         } else {
             sourceSegmented.isHidden = true
             pauseButton.frame = NSRect(x: 132, y: 10, width: 28, height: 28)
@@ -212,7 +209,12 @@ final class AudioHUDView: NSView {
     }
 
     @objc private func pauseTapped() {
-        state == .ready ? onStart?() : onPause?()
+        if state == .ready {
+            guard sourceSegmented.selectedSegment >= 0 else { return }
+            onStart?()
+        } else {
+            onPause?()
+        }
     }
 
     @objc private func stopTapped() {
@@ -272,13 +274,18 @@ final class AudioHUDView: NSView {
 
     // MARK: 状态
 
-    func apply(state: AudioRecorderController.State, elapsed: TimeInterval, source: AudioRecorderController.Source) {
+    func apply(state: AudioRecorderController.State, elapsed: TimeInterval, source: AudioRecorderController.Source?) {
         let previous = self.state
         self.state = state
         layout(for: state)
-        if let index = AudioRecorderController.Source.allCases.firstIndex(of: source) {
+        if let source, let index = AudioRecorderController.Source.allCases.firstIndex(of: source) {
             sourceSegmented.selectedSegment = index
+        } else {
+            sourceSegmented.selectedSegment = -1
         }
+        let hasSource = source != nil
+        pauseButton.isEnabled = state != .ready || hasSource
+        pauseButton.alphaValue = state == .ready && !hasSource ? 0.35 : 1
         let seconds = Int(elapsed)
         timeField.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
 

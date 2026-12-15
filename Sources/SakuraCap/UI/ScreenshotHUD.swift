@@ -140,7 +140,7 @@ private struct ScreenshotHUDView: View {
 
             divider
 
-            HUDPillButton(title: L("区域截图"), icon: .scan, style: .accentBlue) { onAction(.region) }
+            HUDPillButton(title: L("区域截图"), icon: .scan, style: .secondary) { onAction(.region) }
             HUDPillButton(title: L("全屏截图"), icon: .maximize, style: .secondary) { onAction(.fullScreen) }
             HUDPillButton(title: L("窗口截图"), icon: .square, style: .secondary) { onAction(.window) }
             HUDPillButton(title: L("滚动截屏"), icon: .arrowUp, style: .secondary) { onAction(.scrolling) }

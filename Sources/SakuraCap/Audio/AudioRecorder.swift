@@ -209,7 +209,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var elapsed: TimeInterval = 0
-    @Published private(set) var source: Source = .both
+    @Published private(set) var source: Source?
     /// 最近一次成功保存的文件（调试/测试用）
     private(set) var lastSavedURL: URL?
     private var stream: SCStream?
@@ -253,14 +253,15 @@ final class AudioRecorderController: NSObject, ObservableObject {
 
     // MARK: 控制
 
-    /// 菜单入口：直接展示录音 HUD，在 HUD 上选声源；权限在选源/开始时检查。
+    /// 菜单入口：直接展示录音 HUD，默认不预选声源；权限在选源/开始时检查。
     func prepare(_ source: Source? = nil) {
         guard state == .idle || state == .ready else { return }
-        if let source { self.source = source }
         if state == .idle {
+            self.source = nil
             state = .ready
             AudioHUDController.shared.show(controller: self)
         }
+        if let source { self.source = source }
     }
 
     /// HUD 上切换声源：先确认对应权限，失败则保持原选择。
@@ -272,7 +273,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
 
     /// HUD「开始」：从待开始进入正式录音。
     func start() {
-        guard state == .ready else { return }
+        guard state == .ready, let source else { return }
         guard permissionsSatisfied(source) else { return }
         guard let directory = OutputDirectoryPicker.ensureDirectory() else { return }
         Task { await beginRecording(source: source, directory: directory) }
@@ -281,6 +282,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
     /// HUD「取消」：待开始阶段直接退回空闲。
     func cancel() {
         guard state == .ready else { return }
+        source = nil
         state = .idle
         AudioHUDController.shared.hide()
     }
@@ -350,6 +352,7 @@ final class AudioRecorderController: NSObject, ObservableObject {
         guard state == .recording || state == .paused else { return }
         let duration = elapsed
         let wasPaused = state == .paused
+        source = nil
         state = .idle
         stopTimer()
         AudioHUDController.shared.hide()

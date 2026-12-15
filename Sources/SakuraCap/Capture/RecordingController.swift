@@ -49,6 +49,8 @@ final class RecordingController: ObservableObject {
     static weak var active: RecordingController?
 
     @Published private(set) var state: State = .idle
+    /// 用户是否已经明确选过录制方式/目标（菜单打开 HUD 时默认未选）
+    @Published private(set) var targetChosen = false
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isPaused = false
     @Published private(set) var measuredFPS = 0
@@ -92,9 +94,25 @@ final class RecordingController: ObservableObject {
 
     /// 选择完成后进入「待开始」：不立即采集，等用户点「开始录制」
     func arm() {
+        guard state == .idle || state == .ready else { return }
+        banner = nil
+        if state == .idle { state = .ready }
+        targetChosen = true
+    }
+
+    /// 从菜单打开录制 HUD：不预选任何方式，等用户在 HUD 上选
+    func openHUD() {
         guard state == .idle else { return }
         banner = nil
+        WindowCaptureStore.shared.clear()
+        targetChosen = false
         state = .ready
+    }
+
+    /// HUD 上选定全屏等无需二次选择的模式
+    func confirmTarget() {
+        guard state == .ready else { return }
+        targetChosen = true
     }
 
     /// 仅供 `--hud-probe` 回归：直接切换状态而不启动采集，用来复现 HUD 在各状态下的布局。
@@ -104,6 +122,7 @@ final class RecordingController: ObservableObject {
     func cancelArmed() {
         guard state == .ready else { return }
         WindowCaptureStore.shared.clear()
+        targetChosen = false
         state = .idle
     }
 
@@ -127,6 +146,7 @@ final class RecordingController: ObservableObject {
 
     func start() {
         guard state == .idle || state == .ready else { return }
+        if state == .ready && !targetChosen { return }
         beginStart()
     }
 
