@@ -23,6 +23,23 @@ enum WindowPresentation {
         }
     }
 
+    /// 显示器拔插/分辨率变化后把窗口拉回可见区域，避免再次打开时留在屏幕外。
+    static func clampToVisibleScreen(_ window: NSWindow) {
+        let screen = NSScreen.screens.first { $0.frame.intersects(window.frame) }
+            ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return }
+        var frame = window.frame
+        frame.size.width = min(frame.width, visible.width)
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = min(max(frame.origin.x, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+        if frame != window.frame {
+            window.setFrame(frame, display: true)
+        }
+    }
+
     static func isPinned(_ window: NSWindow) -> Bool {
         pinControl(for: window)?.isPinned ?? false
     }

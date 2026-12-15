@@ -61,6 +61,8 @@ final class ScrollingCapture {
     private var autoScrollTaskID: UUID?
     private var settledAutoScrollFrame: ScrollingCaptureFrame?
     private var settledAutoScrollStill: CGImage?
+    private var autoPreviousMouseLocation: CGPoint?
+    private var autoWarpedMouseLocation: CGPoint?
 
     private var pendingScrollDistancePoints: CGFloat = 0
     private var pendingScrollDirection: Int?
@@ -194,34 +196,33 @@ final class ScrollingCapture {
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
                   let display = content.displays.first(where: { $0.displayID == region.displayID }) else { return }
             let controlIDs = Set([hud?.windowNumber, preview?.windowNumber].compactMap { $0 })
+            // 控制条/预览窗已设 sharingType = .none，系统本来就不会采集它们；
+            // 仍在列表里的再额外从 filter 排除，名单延迟也不会漏进长图。
             let controls = content.windows.filter { controlIDs.contains(Int($0.windowID)) }
-            if controls.count == controlIDs.count {
-                let (scaleX, scaleY) = DisplayPixelMetrics.scale(region.displayID)
-                pixelScale = max(scaleX, 1)
-                let newFilter = SCContentFilter(display: display, excludingWindows: controls)
-                let newConfig = SCStreamConfiguration()
-                newConfig.sourceRect = region.sckRect
-                let targetWidth = max(1, Int((region.sckRect.width * scaleX).rounded()))
-                let targetHeight = max(1, Int((region.sckRect.height * scaleY).rounded()))
-                newConfig.width = targetWidth
-                newConfig.height = targetHeight
-                newConfig.pixelFormat = kCVPixelFormatType_32BGRA
-                newConfig.showsCursor = false
-                newConfig.queueDepth = 3
-                newConfig.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-                if #available(macOS 14.2, *) {
-                    newConfig.captureResolution = .best
-                }
-                filter = newFilter
-                config = newConfig
-                outputPixelSize = CGSize(width: targetWidth, height: targetHeight)
-                exclusionComplete = true
-                Log.capture.info("长截图过滤器就绪，排除控制窗 \(controls.count) 个")
-                return
+            let (scaleX, scaleY) = DisplayPixelMetrics.scale(region.displayID)
+            pixelScale = max(scaleX, 1)
+            let newFilter = SCContentFilter(display: display, excludingWindows: controls)
+            let newConfig = SCStreamConfiguration()
+            newConfig.sourceRect = region.sckRect
+            let targetWidth = max(1, Int((region.sckRect.width * scaleX).rounded()))
+            let targetHeight = max(1, Int((region.sckRect.height * scaleY).rounded()))
+            newConfig.width = targetWidth
+            newConfig.height = targetHeight
+            newConfig.pixelFormat = kCVPixelFormatType_32BGRA
+            newConfig.showsCursor = false
+            newConfig.queueDepth = 3
+            newConfig.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+            if #available(macOS 14.2, *) {
+                newConfig.captureResolution = .best
             }
-            try? await Task.sleep(for: .milliseconds(150))
+            filter = newFilter
+            config = newConfig
+            outputPixelSize = CGSize(width: targetWidth, height: targetHeight)
+            exclusionComplete = true
+            Log.capture.info("长截图过滤器就绪，额外排除控制窗 \(controls.count) 个")
+            return
         }
-        Log.capture.error("长截图过滤器未等到控制窗注册，排除列表可能不完整")
+        Log.capture.error("长截图过滤器准备失败")
     }
 
     private func makeStreamConfiguration() -> SCStreamConfiguration? {
@@ -712,7 +713,9 @@ final class ScrollingCapture {
             return
         }
         // 把光标送到选区安全内部并激活下面的目标应用，避免滚轮事件落空或落到别处
+        autoPreviousMouseLocation = NSEvent.mouseLocation
         let safePoint = ScrollingCaptureAutoScrollPolicy.safeInteriorTargetPoint(in: regionAppKitRect)
+        autoWarpedMouseLocation = safePoint
         CGWarpMouseCursorPosition(quartzGlobalPoint(fromAppKitGlobalPoint: safePoint))
         activateTargetApplication(at: safePoint)
 
@@ -987,10 +990,26 @@ final class ScrollingCapture {
         }
     }
 
+    private func restoreCursorAfterAutoIfNeeded() {
+        guard let previous = autoPreviousMouseLocation else {
+            autoWarpedMouseLocation = nil
+            return
+        }
+        if let warped = autoWarpedMouseLocation {
+            let current = NSEvent.mouseLocation
+            if abs(current.x - warped.x) < 2, abs(current.y - warped.y) < 2 {
+                CGWarpMouseCursorPosition(quartzGlobalPoint(fromAppKitGlobalPoint: previous))
+            }
+        }
+        autoPreviousMouseLocation = nil
+        autoWarpedMouseLocation = nil
+    }
+
     private func stopAutoScrolling(
         reason: ScrollingCaptureAutoScrollStopReason = .userToggle,
         switchToManual: Bool = true
     ) {
+        restoreCursorAfterAutoIfNeeded()
         autoScrollController.requestStop(reason)
         autoScrollTask?.cancel()
         autoScrollTask = nil
@@ -1008,6 +1027,7 @@ final class ScrollingCapture {
     }
 
     private func abortAutoScroll(message: String, switchToManual: Bool) {
+        restoreCursorAfterAutoIfNeeded()
         autoScrollController.invalidate(generation: generation)
         autoScrollTask?.cancel()
         autoScrollTask = nil
@@ -1096,6 +1116,7 @@ final class ScrollingCapture {
     }
 
     private func cleanupSession() {
+        restoreCursorAfterAutoIfNeeded()
         autoScrollTask?.cancel()
         autoScrollTask = nil
         autoScrollTaskID = nil

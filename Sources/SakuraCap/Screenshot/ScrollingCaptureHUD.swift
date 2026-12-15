@@ -41,7 +41,7 @@ final class ScrollingHUDWindow: NSPanel {
         hasShadow = true
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .readOnly
+        sharingType = .none
         isMovableByWindowBackground = true
         contentView = hosting
 
@@ -221,7 +221,7 @@ final class ScrollingPreviewWindow: NSWindow {
         hasShadow = true
         level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        sharingType = .readOnly
+        sharingType = .none
         ignoresMouseEvents = true
         imageView.frame = NSRect(origin: .zero, size: NSSize(width: width, height: maxHeight))
         imageView.autoresizingMask = [.width, .height]

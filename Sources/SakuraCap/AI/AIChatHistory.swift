@@ -55,7 +55,8 @@ final class AIHistoryPresenter {
         NSApp.activate(ignoringOtherApps: true)
         model.reload()
         if let window {
-            window.makeKeyAndOrderFront(nil)
+            WindowPresentation.clampToVisibleScreen(window)
+        window.makeKeyAndOrderFront(nil)
             return
         }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)

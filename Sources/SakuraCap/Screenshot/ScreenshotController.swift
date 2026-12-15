@@ -29,6 +29,65 @@ final class ScreenshotController {
         Task { await openEditor(displayID: region.displayID, region: region) }
     }
 
+    /// 触发截图时先把整屏冻结下来，之后框选直接从冻结图裁切，不再二次抓屏。
+    func captureFrozenScreens() async -> [CGDirectDisplayID: CGImage] {
+        guard #available(macOS 14.0, *) else { return [:] }
+        let screens = NSScreen.screens
+        let hidden = Self.hideOwnFloatingWindows()
+        defer { Self.restoreOwnFloatingWindows(hidden) }
+        var result: [CGDirectDisplayID: CGImage] = [:]
+        for screen in screens {
+            if let image = try? await captureImage(displayID: screen.displayID, region: nil) {
+                result[screen.displayID] = image
+            }
+        }
+        return result
+    }
+
+    /// 从冻结的整屏图里裁出选区（sckRect 为屏内左上原点逻辑点）。
+    func croppedFrozenImage(
+        _ image: CGImage,
+        displayID: CGDirectDisplayID,
+        region: RegionSelection
+    ) -> CGImage? {
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == displayID }) else { return nil }
+        let scaleX = CGFloat(image.width) / max(screen.frame.width, 1)
+        let scaleY = CGFloat(image.height) / max(screen.frame.height, 1)
+        let rect = CGRect(
+            x: region.sckRect.minX * scaleX,
+            y: region.sckRect.minY * scaleY,
+            width: region.sckRect.width * scaleX,
+            height: region.sckRect.height * scaleY
+        ).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard rect.width >= 1, rect.height >= 1 else { return nil }
+        return image.cropping(to: rect)
+    }
+
+    func openCaptured(_ image: CGImage) {
+        let name = FileName.make(ext: "png")
+        AnnotationEditorController.shared.open(image: image, suggestedName: name, source: .newCapture)
+    }
+
+    /// 抓屏前临时收起自家浮窗（摄像头预览、提示条、按键显示、HUD 等），避免截进画面。
+    static func hideOwnFloatingWindows() -> [NSWindow] {
+        let hidden = NSApp.windows.filter { window in
+            let className = NSStringFromClass(type(of: window))
+            return window.isVisible
+                && !className.contains("StatusBar")
+                && window.level.rawValue >= NSWindow.Level.floating.rawValue
+                && !(window is InlineScreenshotWindow)
+                && !(window is SelectionOverlayWindow)
+        }
+        hidden.forEach { $0.orderOut(nil) }
+        return hidden
+    }
+
+    static func restoreOwnFloatingWindows(_ windows: [NSWindow]) {
+        windows.forEach { window in
+            if window.isVisible == false { window.orderFrontRegardless() }
+        }
+    }
+
     /// Captures the complete window selected by the system sharing picker and
     /// sends it through the same annotation/save flow as other screenshots.
     @available(macOS 14.0, *)

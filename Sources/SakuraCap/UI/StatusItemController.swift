@@ -311,12 +311,28 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 showScreenCapturePermissionAlert()
                 return
             }
-            // 刷新显示器列表（同时验证权限有效），再进入对应的选择层
-            _ = try? await DisplayCatalog.shared.refresh()
-            if purpose == .screenshot, AppSettings.shared.screenshotAnnotationMode == .inline {
-                await InlineScreenshotController.shared.begin()
+            if purpose == .screenshot {
+                if AppSettings.shared.screenshotAnnotationMode == .inline {
+                    await InlineScreenshotController.shared.begin()
+                    return
+                }
+                // 独立窗口模式也先把整屏冻结，再框选；之后从冻结图裁切，弹窗不会混进截图
+                let frozen = await ScreenshotController.shared.captureFrozenScreens()
+                guard !frozen.isEmpty else {
+                    let alert = NSAlert()
+                    alert.messageText = L("截图失败")
+                    alert.informativeText = L("无法采集当前屏幕画面，请检查屏幕录制权限后重试。")
+                    alert.addButton(withTitle: L("好"))
+                    runModalAlert(alert)
+                    return
+                }
+                SelectionController.shared.begin(intent, purpose: purpose,
+                                                 autoSelectHoveredDisplay: intent == .displayOnly,
+                                                 frozenImages: frozen)
                 return
             }
+            // 刷新显示器列表（同时验证权限有效），再进入对应的选择层
+            _ = try? await DisplayCatalog.shared.refresh()
             SelectionController.shared.begin(intent, purpose: purpose,
                                              autoSelectHoveredDisplay: intent == .displayOnly)
         }
@@ -382,6 +398,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func showSettings() {
         NSApp.activate(ignoringOtherApps: true)
         let window = ensureSettingsWindow()
+        WindowPresentation.clampToVisibleScreen(window)
         window.makeKeyAndOrderFront(nil)
     }
 

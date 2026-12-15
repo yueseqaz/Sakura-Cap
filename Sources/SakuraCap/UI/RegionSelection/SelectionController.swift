@@ -41,14 +41,17 @@ final class SelectionController: NSObject {
     private var hoverTimer: Timer?
     private var hoveredDisplayID: CGDirectDisplayID = 0
     private var previousApp: NSRunningApplication?
+    private var frozenImages: [CGDirectDisplayID: CGImage] = [:]
 
     var isActive: Bool { !windows.isEmpty }
 
     func begin(_ intent: SelectionIntent, purpose: SelectionPurpose = .record,
-               autoSelectHoveredDisplay: Bool = false) {
+               autoSelectHoveredDisplay: Bool = false,
+               frozenImages: [CGDirectDisplayID: CGImage] = [:]) {
         guard windows.isEmpty else { return }
         currentIntent = intent
         currentPurpose = purpose
+        self.frozenImages = frozenImages
         if autoSelectHoveredDisplay, intent == .displayOnly,
            let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
             onPicked?(.display(screen.displayID))
@@ -102,12 +105,27 @@ final class SelectionController: NSObject {
         } else {
             closingWindows.forEach { $0.orderOut(nil) }
         }
-        restoreFocusIfNeeded()
-        if let result {
-            onPicked?(result)
+        if result != nil, currentPurpose == .screenshot {
+            // 截图使用触发时冻结的画面，直接交给编辑器；不再切焦点后二次抓屏
+            onPicked?(result!)
         } else {
-            onCancelled?(currentIntent)
+            restoreFocusIfNeeded()
+            if let result {
+                onPicked?(result)
+            } else {
+                onCancelled?(currentIntent)
+                frozenImages.removeAll()
+            }
         }
+    }
+
+    func takeFrozenImage(for displayID: CGDirectDisplayID) -> CGImage? {
+        guard let image = frozenImages[displayID] else { return nil }
+        return image
+    }
+
+    func clearFrozenImages() {
+        frozenImages.removeAll()
     }
 
     /// 框选覆盖层需要应用激活才能接收鼠标事件（begin 里 NSApp.activate）。

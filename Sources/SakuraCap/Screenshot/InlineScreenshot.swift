@@ -70,6 +70,12 @@ final class InlineScreenshotController: NSObject {
         previousApp = NSWorkspace.shared.frontmostApplication
         let screens = NSScreen.screens
         let pointer = NSEvent.mouseLocation
+        var hiddenForCapture = ScreenshotController.hideOwnFloatingWindows()
+        defer {
+            if !hiddenForCapture.isEmpty {
+                ScreenshotController.restoreOwnFloatingWindows(hiddenForCapture)
+            }
+        }
         do {
             var snapshots: [(NSScreen, CGImage)] = []
             // Do not show any overlay until every display has been captured.
@@ -82,6 +88,10 @@ final class InlineScreenshotController: NSObject {
             guard screens.map(\.frame) == NSScreen.screens.map(\.frame),
                   screens.map(\.displayID) == NSScreen.screens.map(\.displayID) else {
                 throw URLError(.cancelled)
+            }
+            if !hiddenForCapture.isEmpty {
+                ScreenshotController.restoreOwnFloatingWindows(hiddenForCapture)
+                hiddenForCapture = []
             }
             preparing = false
             present(snapshots: snapshots, pointer: pointer)

@@ -27,9 +27,23 @@ final class CaptureIntentCoordinator {
         // 截图用途：不进入录制流程
         if SelectionController.shared.currentPurpose == .screenshot {
             switch result {
-            case .display(let id): ScreenshotController.shared.captureDisplay(id)
-            case .region(let region): ScreenshotController.shared.captureRegion(region)
+            case .display(let id):
+                if let frozen = SelectionController.shared.takeFrozenImage(for: id) {
+                    ScreenshotController.shared.openCaptured(frozen)
+                } else {
+                    ScreenshotController.shared.captureDisplay(id)
+                }
+            case .region(let region):
+                if let frozen = SelectionController.shared.takeFrozenImage(for: region.displayID),
+                   let cropped = ScreenshotController.shared.croppedFrozenImage(
+                       frozen, displayID: region.displayID, region: region
+                   ) {
+                    ScreenshotController.shared.openCaptured(cropped)
+                } else {
+                    ScreenshotController.shared.captureRegion(region)
+                }
             }
+            SelectionController.shared.clearFrozenImages()
             return
         }
         // OCR 用途：识别文字并复制到剪贴板

@@ -264,6 +264,7 @@ final class AIChatPresenter {
         self.model = model
         if let window, let host {
             host.model = model
+            WindowPresentation.clampToVisibleScreen(window)
             window.makeKeyAndOrderFront(nil)
             return
         }

@@ -916,6 +916,15 @@
 "鼠标点击标记与键盘按键显示需要。" = "Needed for click markers and keyboard key display.";
 "未开启" = "Off";
 "已开启" = "On";
+"隐藏 Sakura-Cap" = "Hide Sakura-Cap";
+"隐藏其他" = "Hide Others";
+"全部显示" = "Show All";
+"最小化" = "Minimize";
+"前置全部窗口" = "Bring All to Front";
+"继续引导" = "Continue Setup";
+"先不完成引导吗？" = "Leave setup unfinished?";
+"关闭后下次启动仍会打开引导；已完成的权限授权不会受影响。" = "The guide will open again next launch; permissions you already granted are kept.";
+"无法采集当前屏幕画面，请检查屏幕录制权限后重试。" = "Can't capture the screen. Check Screen Recording permission and try again.";
 "退出并重新打开" = "Quit and Reopen";
 "重启后会自动回到这一页" = "Returns to this page after relaunch";
 "权限已经设置完成，这些是日常会用到的主要入口。" = "Permissions are set. These are the main entry points you'll use every day.";

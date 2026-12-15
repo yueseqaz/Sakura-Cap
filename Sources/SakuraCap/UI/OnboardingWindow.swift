@@ -14,6 +14,8 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private var window: OnboardingWindow?
     private var model: OnboardingFlowModel?
     private var isAppTerminating = false
+    private var isCompletingFlow = false
+    private var isClosingAfterConfirmation = false
     private var terminateObserver: NSObjectProtocol?
 
     override init() {
@@ -54,8 +56,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private func dismiss() {
         guard let window else { return }
-        AppSettings.shared.hasCompletedOnboarding = true
-        model?.permissions.stop()
+        isCompletingFlow = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.28
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -64,28 +65,42 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 window.orderOut(nil)
                 window.close()
-                self?.window = nil
-                self?.model = nil
-                self?.restoreActivationPolicy()
             }
         })
     }
 
-    /// 关掉即视为已看过，避免每次启动都弹（菜单里仍可重新打开）。
+    /// 点红叉关窗先确认；未点「开始使用」就关掉不标记完成、也不清掉进度。
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if isAppTerminating || isCompletingFlow || isClosingAfterConfirmation { return true }
+        let alert = NSAlert()
+        alert.messageText = L("先不完成引导吗？")
+        alert.informativeText = L("关闭后下次启动仍会打开引导；已完成的权限授权不会受影响。")
+        alert.addButton(withTitle: L("继续引导"))
+        let close = alert.addButton(withTitle: L("关闭"))
+        close.hasDestructiveAction = true
+        if alert.runModal() == .alertSecondButtonReturn {
+            isClosingAfterConfirmation = true
+            return true
+        }
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
-        if isAppTerminating {
+        defer {
+            isCompletingFlow = false
+            isClosingAfterConfirmation = false
             model?.permissions.stop()
             model = nil
             window = nil
-            return
+            restoreActivationPolicy(excluding: notification.object as? NSWindow)
         }
-        AppSettings.shared.hasCompletedOnboarding = true
-        AppSettings.shared.onboardingScreen = ""
-        AppSettings.shared.onboardingSkippedPermissions = []
-        model?.permissions.stop()
-        model = nil
-        window = nil
-        restoreActivationPolicy(excluding: notification.object as? NSWindow)
+        if isAppTerminating { return }
+        if isCompletingFlow {
+            AppSettings.shared.hasCompletedOnboarding = true
+            AppSettings.shared.onboardingScreen = ""
+            AppSettings.shared.onboardingSkippedPermissions = []
+        }
+        // 手动红叉关闭：保留 hasCompletedOnboarding = false 和上次停留页面/跳过集合
     }
 
     /// 退出并重新打开当前应用（用于需要重启才生效的授权）。
@@ -102,6 +117,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private func restoreActivationPolicy(excluding closing: NSWindow? = nil) {
         let hasOtherNormalWindow = NSApp.windows.contains {
             $0 !== closing && $0.isVisible && $0.level == .normal
+                && !($0 is NSPanel) && $0.styleMask.contains(.titled)
         }
         if !hasOtherNormalWindow {
             NSApp.setActivationPolicy(.accessory)

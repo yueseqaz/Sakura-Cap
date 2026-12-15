@@ -37,6 +37,22 @@ MainActor.assumeIsolated {
     // 第一响应者）。装一个仅含标准编辑命令的极简主菜单；nil target 自动路由。
     // 刻意不含撤销/重做：⌘Z 被工作台窗口用于剪辑撤销，不能在这里被菜单截走。
     app.mainMenu = {
+        // 应用菜单：提供标准的关于 / 隐藏 / 退出（⌘Q）快捷键
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: L("关于 Sakura-Cap"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L("隐藏 Sakura-Cap"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = NSMenuItem(title: L("隐藏其他"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(withTitle: L("全部显示"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L("退出 Sakura-Cap"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appItem = NSMenuItem()
+        appItem.title = "Sakura-Cap"
+        appItem.submenu = appMenu
+
+        // 编辑菜单：accessory 应用的文本框必须靠主菜单派发 ⌘C/⌘V 等
         let edit = NSMenu()
         edit.addItem(withTitle: L("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: L("拷贝"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -45,8 +61,23 @@ MainActor.assumeIsolated {
         let editItem = NSMenuItem()
         editItem.title = L("编辑")
         editItem.submenu = edit
+
+        // 窗口菜单：⌘W 关闭、⌘M 最小化、缩放与前置全部窗口
+        let windowMenu = NSMenu(title: L("窗口"))
+        windowMenu.addItem(withTitle: L("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: L("最小化"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: L("缩放"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: L("前置全部窗口"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        let windowItem = NSMenuItem()
+        windowItem.title = L("窗口")
+        windowItem.submenu = windowMenu
+        app.windowsMenu = windowMenu
+
         let main = NSMenu()
+        main.addItem(appItem)
         main.addItem(editItem)
+        main.addItem(windowItem)
         return main
     }()
     app.run()

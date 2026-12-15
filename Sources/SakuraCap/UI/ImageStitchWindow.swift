@@ -26,7 +26,11 @@ final class ImageStitchToolController: NSObject, NSWindowDelegate {
 
     func show() {
         NSApp.activate(ignoringOtherApps: true)
-        if let window { window.makeKeyAndOrderFront(nil); return }
+        if let window {
+            WindowPresentation.clampToVisibleScreen(window)
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L("图片拼接")

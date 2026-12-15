@@ -113,6 +113,7 @@ final class TranslationPresenter {
         window.contentView = NSHostingView(rootView: TranslationView(model: model))
         model.onClose = { [weak window] in window?.close() }
         window.center()
+        WindowPresentation.clampToVisibleScreen(window)
         window.makeKeyAndOrderFront(nil)
         windows.append(window)
         let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
