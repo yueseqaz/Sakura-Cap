@@ -195,53 +195,57 @@ private struct RecordingHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             WindowDragHandle()
                 .frame(width: 14, height: 22)
                 .help(L("拖动移动"))
             switch controller.state {
             case .ready:
-                Circle().fill(Color.secondary.opacity(0.65)).frame(width: 8, height: 8)
-                Text(L("准备就绪")).font(.system(size: 13, weight: .medium))
+                Circle().fill(Color.green).frame(width: 7, height: 7)
+                Text(L("准备就绪")).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(HUDChrome.primaryText)
                 Spacer(minLength: 4)
                 inputToggles
                 resolutionPicker
-                Button(action: { controller.start() }) {
-                    LucideImage(.play, size: 12)
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(SettingsAppearance.color(SettingsAppearance.focus)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(HUDIconButtonStyle(circular: true))
-                .help(L("开始录制"))
-                .accessibilityLabel(L("开始录制"))
-                cancelButton({ controller.cancelArmed() }, help: L("取消"))
+                HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.cancelArmed() }
+                HUDPillButton(title: L("开始录制"), icon: .play, style: .accentBlue) { controller.start() }
             case .preparing, .countdown:
+                Circle().fill(Color.orange).frame(width: 7, height: 7)
                 ProgressView().controlSize(.small)
                 Text(controller.state == .countdown ? L("即将开始…") : L("准备中…"))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(HUDChrome.primaryText)
                 Spacer(minLength: 4)
-                cancelButton({ controller.stop() }, help: L("取消"))
+                HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.stop() }
             case .finalizing:
+                Circle().fill(Color.orange).frame(width: 7, height: 7)
                 ProgressView().controlSize(.small)
-                Text(L("正在保存…")).font(.system(size: 13, weight: .medium))
+                Text(L("正在保存…")).font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(HUDChrome.primaryText)
             default:
                 recordingContent
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .fixedSize()
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .background(
+            Capsule(style: .continuous)
+                .fill(HUDChrome.background)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(HUDChrome.border, lineWidth: 0.75)
+        )
+        .clipShape(Capsule(style: .continuous))
+        .environment(\.colorScheme, .dark)
         .animation(Motion.snappy(reduceMotion), value: controller.state)
     }
 
     private var resolutionPicker: some View {
         HStack(spacing: 4) {
             LucideImage(.panelTopClose, size: 11)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HUDChrome.secondaryText)
             Picker("", selection: $settings.outputResolution) {
                 ForEach(OutputResolution.allCases) { resolution in
                     Text(resolution.label).tag(resolution)
@@ -373,9 +377,9 @@ private struct RecordingHUDView: View {
     private func inputToggle(_ icon: LucideIcon, on: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             LucideImage(icon, size: 12)
-                .foregroundStyle(on ? Color.accentColor : Color.primary)
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.75))
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(on ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.10)))
+                .background(Circle().fill(on ? HUDChrome.accentBlue : Color.white.opacity(0.12)))
                 .contentShape(Circle())
         }
         .buttonStyle(HUDIconButtonStyle(circular: true))
@@ -397,54 +401,25 @@ private struct RecordingHUDView: View {
         HStack(spacing: 6) {
             Circle()
                 .fill(controller.isPaused ? Color.orange : Color.red)
-                .frame(width: 8, height: 8)
+                .frame(width: 7, height: 7)
                 .hudPulse(active: !controller.isPaused)
                 .opacity(controller.isPaused ? 0.65 : 1)
             Text(StatusItemController.mmss(controller.elapsed))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(HUDChrome.primaryText)
                 .monospacedDigit()
                 .contentTransition(.numericText())
-                .frame(minWidth: 50, alignment: .leading)
+                .frame(minWidth: 46, alignment: .leading)
         }
 
         Rectangle()
-            .fill(Color.primary.opacity(0.15))
-            .frame(width: 1, height: 18)
+            .fill(HUDChrome.divider)
+            .frame(width: 1, height: 16)
 
-        Button(action: { controller.togglePause() }) {
-            LucideImage(controller.isPaused ? .play : .pause, size: 13)
-                .foregroundStyle(.primary)
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
-                .symbolReplaceTransition(reduceMotion: reduceMotion)
-        }
-        .buttonStyle(HUDIconButtonStyle(circular: true))
-        .help(controller.isPaused ? L("继续录制") : L("暂停录制"))
-        .accessibilityLabel(controller.isPaused ? L("继续录制") : L("暂停录制"))
-
-        Button(action: { controller.stop() }) {
-            LucideImage(.square, size: 12)
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Color.red))
-                .contentShape(Circle())
-        }
-        .buttonStyle(HUDIconButtonStyle(circular: true))
-        .help(L("停止录制"))
-        .accessibilityLabel(L("停止录制"))
-    }
-
-    private func cancelButton(_ action: @escaping () -> Void, help: String) -> some View {
-        Button(action: action) {
-            LucideImage(.x, size: 11)
-                .foregroundStyle(.primary)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color.primary.opacity(0.10)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(HUDIconButtonStyle(circular: true))
-        .help(help)
-        .accessibilityLabel(help)
+        HUDPillButton(title: controller.isPaused ? L("继续") : L("暂停"),
+                      icon: controller.isPaused ? .play : .pause,
+                      style: .secondary) { controller.togglePause() }
+        HUDPillButton(title: L("停止"), icon: .square, style: .destructiveRed) { controller.stop() }
     }
 }
 
@@ -471,7 +446,7 @@ final class DragHandleView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let rect = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
-        LucideIcon.gripVertical.tintedImage(.secondaryLabelColor, size: 14).draw(in: rect)
+        LucideIcon.gripVertical.tintedImage(NSColor.white.withAlphaComponent(0.5), size: 14).draw(in: rect)
     }
 }
 
@@ -487,13 +462,14 @@ struct InputMenuButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HoverIconButton {
         let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+        button.appearance = NSAppearance(named: .darkAqua)
         button.cornerRadius = 12
         button.showsActiveBorder = false
-        button.hoverFillColor = NSColor.labelColor.withAlphaComponent(0.14)
-        button.pressFillColor = NSColor.labelColor.withAlphaComponent(0.24)
-        button.activeFillColor = NSColor.controlAccentColor.withAlphaComponent(0.18)
-        button.activeTintColor = .controlAccentColor
-        button.inactiveTintColor = .labelColor
+        button.hoverFillColor = NSColor.white.withAlphaComponent(0.16)
+        button.pressFillColor = NSColor.white.withAlphaComponent(0.26)
+        button.activeFillColor = NSColor.controlAccentColor
+        button.activeTintColor = .white
+        button.inactiveTintColor = NSColor.white.withAlphaComponent(0.75)
         button.imagePosition = .imageOnly
         button.target = context.coordinator
         button.action = #selector(Coordinator.tapped)

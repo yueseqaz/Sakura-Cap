@@ -15,6 +15,7 @@ members:
   ImageStitchWindow.swift: 图片拼接窗口，承载自由布局、吸附与导出。
   LucideIcon.swift: Lucide 原生适配层，提供模板图、着色与 SwiftUI 图标。
   LucideIconData.swift: Lucide 0.468.0 类型及内嵌矢量 PDF，来自官方 SVG。
+  HUDChrome.swift: 长截图与录屏 HUD 共用的深色胶囊配色与药丸按钮。
   Motion.swift: AppKit 与 SwiftUI 共用动效，响应系统减弱动态效果设置。
   OnboardingWindow.swift: 欢迎引导窗口，展示权限状态与功能入口。
   PanelView.swift: 设置主视图，组合导航、录制、权限及共享选色入口。

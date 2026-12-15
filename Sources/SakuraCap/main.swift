@@ -19,6 +19,7 @@ if RecordingProbe.runWriterIfRequested() { exit(0) }
 if RecordingProbe.runRegionIfRequested() { exit(0) }
 if RecordingProbe.runHUDIfRequested() { exit(0) }
 if RecordingProbe.runScrollingHUDShotIfRequested() { exit(0) }
+if RecordingProbe.runRecordingHUDShotIfRequested() { exit(0) }
 
 // Sakura-Cap 入口：无 Dock 图标（LSUIElement + accessory policy），全部 UI 挂在状态栏。
 MainActor.assumeIsolated {

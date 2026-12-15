@@ -164,28 +164,28 @@ struct ScrollingHUDView: View {
             }
             divider
             if model.phase == .choose {
-                ScrollingHUDPill(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
-                ScrollingHUDPill(title: L("精准手动"), icon: .mousePointerClick, style: .secondary, action: onChooseManual)
-                ScrollingHUDPill(title: L("自动滚动"), icon: .play, style: .accentBlue, action: onChooseAuto)
+                HUDPillButton(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
+                HUDPillButton(title: L("精准手动"), icon: .mousePointerClick, style: .secondary, action: onChooseManual)
+                HUDPillButton(title: L("自动滚动"), icon: .play, style: .accentBlue, action: onChooseAuto)
             } else {
-                ScrollingHUDPill(title: model.isAutoScrolling ? L("暂停") : L("自动滚动"),
+                HUDPillButton(title: model.isAutoScrolling ? L("暂停") : L("自动滚动"),
                                  icon: model.isAutoScrolling ? .pause : .play,
                                  style: model.isAutoScrolling ? .activeOrange : .accentBlue,
                                  action: onToggleScroll)
-                ScrollingHUDPill(title: L("撤销"), icon: .undo2, style: .secondary, action: onUndo)
-                ScrollingHUDPill(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
-                ScrollingHUDPill(title: L("完成"), icon: .check, style: .primaryWhite, action: onFinish)
+                HUDPillButton(title: L("撤销"), icon: .undo2, style: .secondary, action: onUndo)
+                HUDPillButton(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
+                HUDPillButton(title: L("完成"), icon: .check, style: .primaryWhite, action: onFinish)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
             Capsule(style: .continuous)
-                .fill(Color(red: 0.10, green: 0.11, blue: 0.13).opacity(0.92))
+                .fill(HUDChrome.background)
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                .strokeBorder(HUDChrome.border, lineWidth: 0.75)
         )
         .clipShape(Capsule(style: .continuous))
         .fixedSize(horizontal: true, vertical: false)
@@ -207,7 +207,7 @@ struct ScrollingHUDView: View {
                     .foregroundStyle(Color.white.opacity(0.35))
                 Text(model.heightText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .foregroundStyle(HUDChrome.secondaryText)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -218,7 +218,7 @@ struct ScrollingHUDView: View {
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.18))
+            .fill(HUDChrome.divider)
             .frame(width: 1, height: 16)
     }
 
@@ -245,58 +245,6 @@ struct ScrollingHUDView: View {
         .frame(width: width, height: height)
         .clipShape(Capsule())
         .padding(.leading, 2)
-    }
-}
-
-private struct ScrollingHUDPill: View {
-    enum Style {
-        case secondary
-        case accentBlue
-        case activeOrange
-        case primaryWhite
-    }
-
-    let title: String
-    let icon: LucideIcon
-    let style: Style
-    let action: () -> Void
-    @StateObject private var hover = HoverState()
-
-    private var fillColor: Color {
-        switch style {
-        case .secondary: return Color.white.opacity(hover.isHovered ? 0.20 : 0.12)
-        case .accentBlue: return Color(red: 0.16, green: 0.49, blue: 0.98).opacity(hover.isHovered ? 1.0 : 0.92)
-        case .activeOrange: return Color.orange.opacity(hover.isHovered ? 1.0 : 0.92)
-        case .primaryWhite: return Color.white.opacity(hover.isHovered ? 1.0 : 0.94)
-        }
-    }
-
-    private var foregroundColor: Color {
-        switch style {
-        case .primaryWhite: return Color(red: 0.08, green: 0.09, blue: 0.11)
-        case .secondary, .accentBlue, .activeOrange: return .white
-        }
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                LucideImage(icon, size: 11)
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 11)
-            .frame(height: 28)
-            .background(Capsule(style: .continuous).fill(fillColor))
-            .contentShape(Capsule(style: .continuous))
-            .opacity(hover.isHovered ? 0.94 : 1.0)
-        }
-        .buttonStyle(.plain)
-        .onHover { hover.isHovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover.isHovered)
     }
 }
 

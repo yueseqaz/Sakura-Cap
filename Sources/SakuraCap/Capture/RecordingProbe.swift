@@ -608,4 +608,41 @@ enum RecordingProbe {
         try? png.write(to: url)
         print("PROBE HUD \(url.lastPathComponent) \(Int(size.width))x\(Int(size.height))")
     }
+
+    // MARK: - 录屏 HUD 离屏渲染（不依赖屏幕录制权限）
+
+    static let recordingHUDShotArgument = "--recording-hud-shot"
+
+    static func runRecordingHUDShotIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: recordingHUDShotArgument), index + 1 < args.count else { return false }
+        let directory = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+        setvbuf(stdout, nil, _IONBF, 0)
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let controller = RecordingController()
+                let hud = RecordingHUDController(controller: controller)
+                defer { _ = hud }
+                let states: [(String, RecordingController.State)] = [
+                    ("ready", .ready), ("preparing", .preparing),
+                    ("recording", .recording), ("finalizing", .finalizing),
+                ]
+                for (name, state) in states {
+                    controller.setStateForProbe(state)
+                    try? await Task.sleep(nanoseconds: 550_000_000)
+                    guard let window = NSApp.windows.first(where: { $0.isVisible && $0.level == .screenSaver }) else {
+                        print("PROBE REC-HUD \(name) 无窗口")
+                        continue
+                    }
+                    snapshot(window, to: directory.appendingPathComponent("rec-hud-\(name).png"))
+                }
+                NSApp.terminate(nil)
+            }
+            app.run()
+        }
+        return true
+    }
 }
