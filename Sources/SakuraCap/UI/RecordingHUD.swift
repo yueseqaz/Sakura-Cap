@@ -230,8 +230,10 @@ private struct RecordingHUDView: View {
                 ProgressView().controlSize(.small)
                 Text(L("正在保存…")).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HUDChrome.primaryText)
-            default:
+            case .recording:
                 recordingContent
+            case .idle:
+                EmptyView()
             }
         }
         .padding(.horizontal, 10)

@@ -289,6 +289,10 @@ final class AudioHUDView: NSView {
         let seconds = Int(elapsed)
         timeField.stringValue = String(format: "%02d:%02d", seconds / 60, seconds % 60)
 
+        if state == .idle {
+            stopAnimations()
+            return
+        }
         // 待开始：橙色静止点 + 播放键（开始）+ 叉号（取消）
         if state == .ready {
             guard previous != .ready else { return }
