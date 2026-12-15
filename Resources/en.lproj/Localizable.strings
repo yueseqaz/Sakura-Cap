@@ -374,6 +374,9 @@
 "没有获取到选中的窗口" = "The selected window could not be captured";
 "选中的窗口没有可截图的内容" = "The selected window has no capturable content";
 "窗口" = "Window";
+"全屏" = "Full Screen";
+"窗口截图" = "Window Capture";
+"识别文字" = "Recognize Text";
 
 /* 鼠标跟随放大 */
 

@@ -1,10 +1,11 @@
 import AppKit
+import Combine
 import ScreenCaptureKit
 
 /// 待录制的窗口过滤器：由系统共享选择器（SCContentSharingPicker）选中后暂存，
 /// 下一次开始录制时由 StreamPlanner 消费。
 @MainActor
-final class WindowCaptureStore {
+final class WindowCaptureStore: ObservableObject {
     static let shared = WindowCaptureStore()
     private var pending: SCContentFilter?
     private var pendingName: String = ""
@@ -12,17 +13,24 @@ final class WindowCaptureStore {
     func set(_ filter: SCContentFilter, name: String) {
         pending = filter
         pendingName = name
+        objectWillChange.send()
     }
 
     func consume() -> (filter: SCContentFilter, name: String)? {
-        defer { pending = nil; pendingName = "" }
+        defer {
+            pending = nil
+            pendingName = ""
+            objectWillChange.send()
+        }
         guard let pending else { return nil }
         return (pending, pendingName)
     }
 
     func clear() {
+        let hadPending = pending != nil
         pending = nil
         pendingName = ""
+        if hadPending { objectWillChange.send() }
     }
 
     var hasPending: Bool { pending != nil }

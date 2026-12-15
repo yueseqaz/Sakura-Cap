@@ -189,9 +189,14 @@ private final class HUDPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+enum RecordingModeChoice {
+    case fullScreen, region, window
+}
+
 private struct RecordingHUDView: View {
     @ObservedObject var controller: RecordingController
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var windowStore = WindowCaptureStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -205,6 +210,8 @@ private struct RecordingHUDView: View {
                 Text(L("准备就绪")).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HUDChrome.primaryText)
                 Spacer(minLength: 4)
+                recordingModeSelector
+                Rectangle().fill(HUDChrome.divider).frame(width: 1, height: 16)
                 inputToggles
                 resolutionPicker
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.cancelArmed() }
@@ -240,6 +247,29 @@ private struct RecordingHUDView: View {
         .clipShape(Capsule(style: .continuous))
         .environment(\.colorScheme, .dark)
         .animation(Motion.snappy(reduceMotion), value: controller.state)
+    }
+
+    private var selectedRecordingMode: RecordingModeChoice {
+        if windowStore.hasPending { return .window }
+        return AppSettings.shared.captureMode == .region ? .region : .fullScreen
+    }
+
+    private var recordingModeSelector: some View {
+        HStack(spacing: 4) {
+            modeButton(.fullScreen, title: L("全屏"), icon: .maximize)
+            modeButton(.region, title: L("区域"), icon: .scan)
+            modeButton(.window, title: L("窗口"), icon: .square)
+        }
+    }
+
+    private func modeButton(_ mode: RecordingModeChoice, title: String, icon: LucideIcon) -> some View {
+        HUDPillButton(
+            title: title,
+            icon: icon,
+            style: selectedRecordingMode == mode ? .accentBlue : .secondary
+        ) {
+            StatusItemController.sharedController?.chooseRecordingMode(mode)
+        }
     }
 
     private var resolutionPicker: some View {

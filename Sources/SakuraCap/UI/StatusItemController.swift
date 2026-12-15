@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// 「开始录制」进入可视化选择层（点屏/点窗口/框区域）；录制中图标切换并显示计时。
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-    private static weak var sharedController: StatusItemController?
+    static weak var sharedController: StatusItemController?
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let controller: RecordingController
     private var viewModel: PanelViewModel!
@@ -84,30 +84,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(makeItem(L("取消录制"), #selector(menuToggle)))
             menu.addItem(audioMenuItem())
         } else {
-            let shot = NSMenuItem(title: L("截屏"), action: nil, keyEquivalent: "")
-            let shotMenu = NSMenu()
-            if AppSettings.shared.screenshotAnnotationMode == .inline {
-                // 原地标注没有独立的「整屏」入口：触发后一律先框选，
-                // 整屏是选区态里的手势（双击 / ⌘A）。
-                shotMenu.addItem(makeItem(L("截图（框选）…"), #selector(screenshotRegion)))
-            } else {
-                shotMenu.addItem(makeItem(L("全屏截图"), #selector(screenshotDisplay)))
-                shotMenu.addItem(makeItem(L("区域截图"), #selector(screenshotRegion)))
-            }
-            shotMenu.addItem(makeItem(L("窗口截图…"), #selector(screenshotWindow)))
-            shotMenu.addItem(makeItem(L("识别文字（OCR）"), #selector(ocrRegion)))
-            shotMenu.addItem(makeItem(L("识别二维码"), #selector(qrRegion)))
-            shotMenu.addItem(makeItem(L("滚动截屏…"), #selector(scrollingCapture)))
-            shot.submenu = shotMenu
-            menu.addItem(shot)
-
-            let record = NSMenuItem(title: L("开始录制"), action: nil, keyEquivalent: "")
-            let submenu = NSMenu()
-            submenu.addItem(makeItem(L("全屏录制"), #selector(recordDisplay)))
-            submenu.addItem(makeItem(L("框选区域"), #selector(recordRegion)))
-            submenu.addItem(makeItem(L("窗口录制…"), #selector(recordWindow)))
-            record.submenu = submenu
-            menu.addItem(record)
+            menu.addItem(makeItem(L("截屏"), #selector(openScreenshotHUD)))
+            menu.addItem(makeItem(L("开始录制"), #selector(openRecordingHUD)))
 
             menu.addItem(audioMenuItem())
 
@@ -208,6 +186,65 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
         return item
+    }
+
+    @objc private func openScreenshotHUD() {
+        // 等状态栏菜单收起后再弹底部 HUD
+        DispatchQueue.main.async {
+            ScreenshotHUDController.shared.toggle()
+        }
+    }
+
+    @objc private func openRecordingHUD() {
+        guard controller.state == .idle else { return }
+        // 等菜单收起后显示现有底部录制 HUD（准备就绪状态）
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.controller.state == .idle else { return }
+            let settings = AppSettings.shared
+            if settings.captureMode == .region, settings.lastRegion == nil {
+                settings.captureMode = .display
+            }
+            if settings.captureMode == .display, !settings.allDisplaysParallel, let screen = self.screenUnderMouse() {
+                settings.selectedDisplayID = screen.displayID
+            }
+            self.controller.arm()
+        }
+    }
+
+    private func screenUnderMouse() -> NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    /// 录制 HUD 上切换 全屏 / 区域 / 窗口
+    func chooseRecordingMode(_ mode: RecordingModeChoice) {
+        guard controller.state == .idle || controller.state == .ready else { return }
+        switch mode {
+        case .fullScreen:
+            WindowCaptureStore.shared.clear()
+            AppSettings.shared.captureMode = .display
+            if !AppSettings.shared.allDisplaysParallel, let screen = screenUnderMouse() {
+                AppSettings.shared.selectedDisplayID = screen.displayID
+            }
+            if controller.state == .idle { controller.arm() }
+        case .region:
+            WindowCaptureStore.shared.clear()
+            beginSelection(.regionOnly)
+        case .window:
+            WindowCaptureStore.shared.clear()
+            startWindowRecording()
+        }
+    }
+
+    /// 底部截屏 HUD 选完后的统一动作入口
+    func performScreenshotHUDAction(_ action: ScreenshotHUDAction) {
+        switch action {
+        case .region: screenshotRegionSelection()
+        case .fullScreen: screenshotFullScreen()
+        case .window: screenshotWindowSelection()
+        case .scrolling: scrollingScreenshot()
+        case .ocr: recognizeText()
+        case .qr: beginSelection(.regionOnly, purpose: .qr)
+        }
     }
 
     @objc private func menuToggle() { controller.toggle() }
