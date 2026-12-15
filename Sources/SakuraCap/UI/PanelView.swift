@@ -386,9 +386,7 @@ struct PanelView: View {
     /// 原地标注没有独立的「整屏截图」动作（整屏是选区手势），
     /// 所以只在独立窗口模式下展示「全屏截图」快捷键。
     private var hotkeyActions: [HotKeyAction] {
-        HotKeyAction.allCases.filter {
-            !(settings.screenshotAnnotationMode == .inline && $0 == .shotFull)
-        }
+        HotKeyAction.allCases
     }
 
     // MARK: - 图床

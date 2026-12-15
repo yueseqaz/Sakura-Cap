@@ -137,7 +137,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .recordFull: statusItem.recordFullScreen()
         case .recordWindow: statusItem.startWindowRecording()
         case .recordRegion: statusItem.recordRegionSelection()
-        case .shotFull: statusItem.screenshotFullScreen()
         case .shotRegion: statusItem.screenshotRegionSelection()
         case .ocr: statusItem.recognizeText()
         case .scrolling: statusItem.scrollingScreenshot()

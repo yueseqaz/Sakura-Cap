@@ -12,7 +12,6 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
     case recordFull
     case recordWindow
     case recordRegion
-    case shotFull
     case shotRegion
     case ocr
     case scrolling
@@ -23,7 +22,6 @@ enum HotKeyAction: String, CaseIterable, Identifiable {
         case .recordFull: return L("全屏录制")
         case .recordWindow: return L("窗口录制")
         case .recordRegion: return L("区域录制")
-        case .shotFull: return L("全屏截图")
         case .shotRegion: return L("区域截图")
         case .ocr: return L("识别文字（OCR）")
         case .scrolling: return L("滚动截屏")
