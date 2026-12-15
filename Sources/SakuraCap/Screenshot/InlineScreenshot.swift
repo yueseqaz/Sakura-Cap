@@ -52,8 +52,8 @@ final class InlineScreenshotController: NSObject {
     var isActive: Bool { preparing || !windows.isEmpty }
     private var panels: [NSPanel] { [toolbar, quickRail, properties].compactMap { $0 } }
 
-    /// 原地标注只有「先冻结、再框选」一种入口；整屏是选区手势，不是参数。
-    func begin() async {
+    /// 原地标注入口；fullScreen = true 时冻结后直接选中整屏，不再要求框选。
+    func begin(fullScreen: Bool = false) async {
         guard !isActive, !SelectionController.shared.isActive else { return }
         guard #available(macOS 14.0, *) else {
             let alert = NSAlert()
@@ -94,7 +94,7 @@ final class InlineScreenshotController: NSObject {
                 hiddenForCapture = []
             }
             preparing = false
-            present(snapshots: snapshots, pointer: pointer)
+            present(snapshots: snapshots, pointer: pointer, fullScreen: fullScreen)
         } catch {
             guard sessionID == session else { return }
             preparing = false
@@ -110,7 +110,7 @@ final class InlineScreenshotController: NSObject {
         }
     }
 
-    func present(snapshots: [(NSScreen, CGImage)], pointer: CGPoint) {
+    func present(snapshots: [(NSScreen, CGImage)], pointer: CGPoint, fullScreen: Bool = false) {
         guard !snapshots.isEmpty, windows.isEmpty else { return }
         hiddenControls = false
         sessionID = UUID()
@@ -148,6 +148,10 @@ final class InlineScreenshotController: NSObject {
         // 所以「全屏截图」和「区域截图」两个入口在原地模式下收敛为同一个框选流程。
         if let view = target.contentView as? InlineScreenshotView {
             activate(view)
+            if fullScreen {
+                view.setSelection(view.bounds)
+                refreshControls()
+            }
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }

@@ -250,13 +250,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     func recordRegionSelection() { beginSelection(.regionOnly) }
     func screenshotFullScreen() {
-        // 原地标注模式下「全屏截图」也先进入框选（整屏用双击 / ⌘A），
-        // 避免两个入口在原地模式里变成同名同义的两条菜单。
-        if AppSettings.shared.screenshotAnnotationMode == .inline {
-            screenshotRegionSelection()
-            return
+        Task { @MainActor in
+            guard PermissionCenter.screenCaptureGranted() else {
+                showScreenCapturePermissionAlert()
+                return
+            }
+            if AppSettings.shared.screenshotAnnotationMode == .inline {
+                await InlineScreenshotController.shared.begin(fullScreen: true)
+                return
+            }
+            // 独立窗口模式也直接冻结整屏并截当前鼠标所在屏幕，不再要求先框选/点屏
+            let frozen = await ScreenshotController.shared.captureFrozenScreens()
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+                ?? NSScreen.main ?? NSScreen.screens.first
+            guard let screen, let image = frozen[screen.displayID] else {
+                let alert = NSAlert()
+                alert.messageText = L("截图失败")
+                alert.informativeText = L("无法采集当前屏幕画面，请检查屏幕录制权限后重试。")
+                alert.addButton(withTitle: L("好"))
+                runModalAlert(alert)
+                return
+            }
+            ScreenshotController.shared.openCaptured(image)
         }
-        beginSelection(.displayOnly, purpose: .screenshot)
     }
     func screenshotRegionSelection() { beginSelection(.regionOnly, purpose: .screenshot) }
     func screenshotWindowSelection() { startWindowScreenshot() }
