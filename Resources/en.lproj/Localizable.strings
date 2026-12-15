@@ -1098,6 +1098,7 @@
 "手动输入" = "Manual Input";
 "拖拽框选二维码或条码区域，按 Esc 取消" = "Drag to select QR or barcode area, press Esc to cancel";
 "拖拽框选截图区域，按 Esc 取消" = "Drag to select capture area, press Esc to cancel";
+"拖拽框选截图区域，双击全屏，按 Esc 取消" = "Drag to select a region, double-click for full screen, Esc to cancel";
 "拖拽框选滚动截屏区域，按 Esc 取消" = "Drag to select scrolling capture area, press Esc to cancel";
 "拖拽框选要提问的区域，按 Esc 取消" = "Drag to select area to ask about, press Esc to cancel";
 "拖拽框选要翻译的区域，按 Esc 取消" = "Drag to select area to translate, press Esc to cancel";

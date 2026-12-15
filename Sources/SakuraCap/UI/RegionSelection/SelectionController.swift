@@ -341,8 +341,10 @@ final class SelectionOverlayView: NSView {
             return
         }
 
-        // 单击：全屏模式 → 录该屏；框选模式 → 单击无操作
+        // 单击：全屏模式 → 录该屏；截屏模式双击 → 整屏截图；其他框选模式单击无操作
         if controller?.currentIntent == .displayOnly {
+            controller?.finish(result: .display(screen.displayID))
+        } else if controller?.currentPurpose == .screenshot, event.clickCount >= 2 {
             controller?.finish(result: .display(screen.displayID))
         } else {
             needsDisplay = true
@@ -390,7 +392,7 @@ final class SelectionOverlayView: NSView {
 
     private static func regionHint(for purpose: SelectionPurpose) -> String {
         switch purpose {
-        case .screenshot: return L("拖拽框选截图区域，按 Esc 取消")
+        case .screenshot: return L("拖拽框选截图区域，双击全屏，按 Esc 取消")
         case .ocr: return L("拖拽框选要识别文字的区域，按 Esc 取消")
         case .qr: return L("拖拽框选二维码或条码区域，按 Esc 取消")
         case .translate: return L("拖拽框选要翻译的区域，按 Esc 取消")

@@ -86,7 +86,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(makeItem(L("取消录制"), #selector(menuToggle)))
             menu.addItem(audioMenuItem())
         } else {
-            menu.addItem(makeItem(L("截屏"), #selector(openScreenshotHUD)))
+            menu.addItem(makeItem(L("截屏"), #selector(screenshotEntry)))
+            menu.addItem(makeItem(L("滚动截屏…"), #selector(scrollingCapture)))
             menu.addItem(makeItem(L("开始录制"), #selector(openRecordingHUD)))
 
             menu.addItem(audioMenuItem())
@@ -185,13 +186,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return item
     }
 
-    @objc private func openScreenshotHUD() {
-        // 等状态栏菜单收起后弹底部 HUD，默认区域截图并直接进入框选
-        DispatchQueue.main.async {
-            ScreenshotHUDController.shared.openDefaultScreenshot()
-        }
-    }
-
     @objc private func openRecordingHUD() {
         guard controller.state == .idle else { return }
         // 等菜单收起后显示现有底部录制 HUD（准备就绪状态）
@@ -236,17 +230,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
-    /// 底部截屏 HUD 选完后的统一动作入口
-    func performScreenshotHUDAction(_ action: ScreenshotHUDAction) {
-        switch action {
-        case .region: screenshotRegionSelection()
-        case .fullScreen: screenshotFullScreen()
-        case .window: screenshotWindowSelection()
-        case .scrolling: scrollingScreenshot()
-        case .ocr: recognizeText()
-        case .qr: beginSelection(.regionOnly, purpose: .qr)
-        }
-    }
+    @objc private func screenshotEntry() { screenshotRegionSelection() }
 
     @objc private func menuToggle() { controller.toggle() }
     @objc private func menuCancelArmed() { controller.cancelArmed() }
@@ -305,7 +289,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 return
             }
             guard PermissionCenter.screenCaptureGranted() else {
-                ScreenshotHUDController.shared.dismiss()
                 showScreenCapturePermissionAlert()
                 return
             }
@@ -347,7 +330,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private func beginSelection(_ intent: SelectionIntent, purpose: SelectionPurpose = .record) {
         Task { @MainActor in
             guard PermissionCenter.screenCaptureGranted() else {
-                ScreenshotHUDController.shared.dismiss()
                 showScreenCapturePermissionAlert()
                 return
             }
@@ -359,7 +341,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 // 独立窗口模式也先把整屏冻结，再框选；之后从冻结图裁切，弹窗不会混进截图
                 let frozen = await ScreenshotController.shared.captureFrozenScreens()
                 guard !frozen.isEmpty else {
-                    ScreenshotHUDController.shared.dismiss()
                     let alert = NSAlert()
                     alert.messageText = L("截图失败")
                     alert.informativeText = L("无法采集当前屏幕画面，请检查屏幕录制权限后重试。")
