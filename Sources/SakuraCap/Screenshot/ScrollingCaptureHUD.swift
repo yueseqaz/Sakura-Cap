@@ -1,23 +1,43 @@
+// [INPUT]: 依赖 AppKit、SwiftUI、Combine、LucideImage 与 SettingsAppearance。
+// [OUTPUT]: 提供深色胶囊风格的长截图悬浮控制条（状态徽章 + 药丸按钮 + 手动校准条）与实时预览窗。
+// [POS]: 长截图流程的 HUD 与预览，覆盖选择方式 / 自动滚动 / 精准手动三种状态。
+// [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
+import Combine
+import SwiftUI
 
-/// 长截图时的悬浮提示条：框选后选择自动或精准手动，手动模式显示位移校准条。
+@MainActor
+final class ScrollingHUDModel: ObservableObject {
+    enum Phase { case choose, running }
+    @Published var phase: Phase = .choose
+    @Published var stateText = L("选择滚动方式")
+    @Published var heightText = ""
+    @Published var isAutoScrolling = false
+    @Published var manualMode = false
+    @Published var showMeter = false
+    @Published var shift = 0
+    @Published var target = 0
+    @Published var minShift = 0
+    @Published var maxShift = 1
+}
+
+/// 长截图时的悬浮控制条：深色高对比胶囊（压在白网页和暗色编辑器上都清晰），
+/// 状态圆点 + 实时高度，操作全部是带图标的药丸按钮。
 final class ScrollingHUDWindow: NSPanel {
-    private let heightLabel = NSTextField(labelWithString: "")
-    private let stateLabel = NSTextField(labelWithString: L("选择滚动方式"))
-    private let manualMeter = ManualScrollMeterView()
-    private let scrollButton = NSButton(title: L("暂停"), target: nil, action: nil)
-    private let autoChoiceButton = NSButton(title: L("自动滚动"), target: nil, action: nil)
-    private let manualChoiceButton = NSButton(title: L("精准手动"), target: nil, action: nil)
-    private let undoButton = NSButton(title: L("撤销上一段"), target: nil, action: nil)
-    private let finishButton = NSButton(title: L("完成"), target: nil, action: nil)
-    private let cancelButton = NSButton(title: L("取消"), target: nil, action: nil)
+    private let model = ScrollingHUDModel()
+    private let hosting: NSHostingView<ScrollingHUDView>
+    private var cancellables = Set<AnyCancellable>()
+    private var layoutScheduled = false
 
     init(onFinish: @escaping () -> Void, onCancel: @escaping () -> Void,
          onToggleScroll: @escaping () -> Void,
          onChooseAuto: @escaping () -> Void, onChooseManual: @escaping () -> Void,
          onUndo: @escaping () -> Void) {
-        let size = NSSize(width: 390, height: 52)
-        super.init(contentRect: NSRect(origin: .zero, size: size),
+        let view = ScrollingHUDView(model: model, onFinish: onFinish, onCancel: onCancel,
+                                    onToggleScroll: onToggleScroll, onChooseAuto: onChooseAuto,
+                                    onChooseManual: onChooseManual, onUndo: onUndo)
+        hosting = NSHostingView(rootView: view)
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
@@ -28,84 +48,87 @@ final class ScrollingHUDWindow: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .readOnly
         isMovableByWindowBackground = true
+        contentView = hosting
 
-        let container = NSView(frame: NSRect(origin: .zero, size: size))
-        SettingsAppearance.applySurface(to: container, fill: SettingsAppearance.sidebar,
-                                        border: SettingsAppearance.separator, radius: 12)
-
-        stateLabel.font = .systemFont(ofSize: 12)
-        stateLabel.lineBreakMode = .byTruncatingTail
-        stateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stateLabel.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        heightLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        heightLabel.textColor = .secondaryLabelColor
-        heightLabel.widthAnchor.constraint(equalToConstant: 112).isActive = true
-
-        scrollButton.bezelStyle = .rounded
-        scrollButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 86).isActive = true
-        scrollButton.target = ClosureTarget.shared
-        scrollButton.action = #selector(ClosureTarget.toggleScrollTapped)
-        ClosureTarget.shared.toggleScroll = onToggleScroll
-
-        autoChoiceButton.bezelStyle = .rounded
-        autoChoiceButton.bezelColor = .controlAccentColor
-        autoChoiceButton.keyEquivalent = "\r"
-        autoChoiceButton.target = ClosureTarget.shared
-        autoChoiceButton.action = #selector(ClosureTarget.chooseAutoTapped)
-        ClosureTarget.shared.chooseAuto = onChooseAuto
-
-        manualChoiceButton.bezelStyle = .rounded
-        manualChoiceButton.target = ClosureTarget.shared
-        manualChoiceButton.action = #selector(ClosureTarget.chooseManualTapped)
-        ClosureTarget.shared.chooseManual = onChooseManual
-
-        undoButton.bezelStyle = .rounded
-        undoButton.target = ClosureTarget.shared
-        undoButton.action = #selector(ClosureTarget.undoTapped)
-        ClosureTarget.shared.undo = onUndo
-
-        finishButton.bezelStyle = .rounded
-        finishButton.bezelColor = .controlAccentColor
-        finishButton.target = ClosureTarget.shared
-        finishButton.action = #selector(ClosureTarget.finishTapped)
-        ClosureTarget.shared.finish = onFinish
-        cancelButton.bezelStyle = .rounded
-        cancelButton.keyEquivalent = "\u{1b}"
-        cancelButton.target = ClosureTarget.shared
-        cancelButton.action = #selector(ClosureTarget.cancelTapped)
-        ClosureTarget.shared.cancel = onCancel
-
-        manualMeter.translatesAutoresizingMaskIntoConstraints = false
-        manualMeter.isHidden = true
-        manualMeter.widthAnchor.constraint(equalToConstant: 110).isActive = true
-        manualMeter.heightAnchor.constraint(equalToConstant: 10).isActive = true
-
-        let stack = NSStackView(views: [stateLabel, heightLabel, manualMeter, scrollButton,
-                                        autoChoiceButton, manualChoiceButton,
-                                        undoButton, finishButton, cancelButton])
-        stack.orientation = .horizontal
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-        ])
-        contentView = container
-        setChooseMode()
+        // 状态/文字变化导致尺寸变化时重新贴合内容（合并到下一次主线程循环，避免抖动）
+        model.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.layoutScheduled else { return }
+                self.layoutScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.layoutScheduled = false
+                    self?.refit(animate: self?.isVisible ?? false)
+                }
+            }
+            .store(in: &cancellables)
+        refit(animate: false)
         if let screen = NSScreen.main ?? NSScreen.screens.first {
             let visible = screen.visibleFrame
             setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.minY + 24))
         }
     }
 
-    private func refit(animate: Bool = false) {
-        contentView?.layoutSubtreeIfNeeded()
-        let fitted = contentView?.fittingSize ?? frame.size
-        guard fitted.width > 1 else { return }
-        resizeCentered(to: fitted, animate: animate)
+    // MARK: - 状态
+
+    /// 框选后的第一步：只展示「自动滚动 / 精准手动 / 取消」
+    func setChooseMode() {
+        model.phase = .choose
+        model.stateText = L("选择滚动方式")
+        model.heightText = ""
+        model.isAutoScrolling = false
+        model.manualMode = false
+        model.showMeter = false
+    }
+
+    /// 选定滚动方式后：展示运行态控件
+    func setRunningMode() {
+        model.phase = .running
+        model.stateText = L("正在准备采集…")
+        model.isAutoScrolling = true
+        model.manualMode = false
+        model.showMeter = false
+    }
+
+    func setManualMode() {
+        model.phase = .running
+        model.manualMode = true
+        model.showMeter = true
+        model.isAutoScrolling = false
+        model.stateText = L("向下滚动开始拼接")
+    }
+
+    func setHeight(_ height: Int) {
+        model.heightText = String(format: L("已拼接 %d px"), height)
+    }
+
+    func setScrollState(_ message: String, running: Bool) {
+        model.stateText = message
+        model.isAutoScrolling = running
+    }
+
+    func setManualProgress(shift: Int, target: Int, min: Int, max: Int, state: String) {
+        model.phase = .running
+        model.manualMode = true
+        model.showMeter = true
+        model.stateText = state
+        model.shift = shift
+        model.target = target
+        model.minShift = min
+        model.maxShift = max
+        model.heightText = target > 0
+            ? String(format: L("本段 %d / %d px"), shift, target)
+            : L("等待首帧")
+    }
+
+    // MARK: - 布局
+
+    private func refit(animate: Bool) {
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+        guard size.width > 1, size.height > 1 else { return }
+        let target = NSSize(width: max(180, size.width.rounded(.up)), height: max(34, size.height.rounded(.up)))
+        resizeCentered(to: target, animate: animate)
     }
 
     private func resizeCentered(to size: NSSize, animate: Bool) {
@@ -118,126 +141,163 @@ final class ScrollingHUDWindow: NSPanel {
                         display: true, animate: animate, duration: Motion.fast)
     }
 
-    /// 框选后的第一步：只展示「自动滚动 / 精准手动 / 取消」
-    func setChooseMode() {
-        stateLabel.stringValue = L("选择滚动方式")
-        heightLabel.isHidden = true
-        scrollButton.isHidden = true
-        manualMeter.isHidden = true
-        undoButton.isHidden = true
-        undoButton.isEnabled = false
-        finishButton.isHidden = true
-        autoChoiceButton.isHidden = false
-        manualChoiceButton.isHidden = false
-        autoChoiceButton.keyEquivalent = "\r"
-        finishButton.keyEquivalent = ""
-        refit(animate: isVisible)
-    }
-
-    /// 选定滚动方式后：展示运行态控件（进度 / 暂停或恢复自动 / 完成 / 取消）
-    func setRunningMode() {
-        stateLabel.stringValue = L("正在准备采集…")
-        autoChoiceButton.isHidden = true
-        autoChoiceButton.keyEquivalent = ""
-        manualChoiceButton.isHidden = true
-        manualMeter.isHidden = true
-        heightLabel.isHidden = false
-        scrollButton.isHidden = false
-        undoButton.isHidden = false
-        undoButton.isEnabled = false
-        finishButton.isHidden = false
-        finishButton.keyEquivalent = "\r"
-        resizeCentered(to: NSSize(width: 680, height: 52), animate: isVisible)
-    }
-
-    func setManualMode() {
-        setRunningMode()
-        manualMeter.isHidden = false
-        undoButton.isEnabled = true
-        scrollButton.title = L("自动滚动")
-        resizeCentered(to: NSSize(width: 680, height: 52), animate: isVisible)
-    }
-
-    func setHeight(_ height: Int) {
-        heightLabel.stringValue = String(format: L("已拼接 %d px"), height)
-    }
-
-    func setScrollState(_ message: String, running: Bool) {
-        stateLabel.stringValue = message
-        // running=自动滚动中可暂停；停止后按钮变为恢复自动滚动（手动模式常驻）
-        scrollButton.title = running ? L("暂停") : L("自动滚动")
-        // Keep the running HUD width stable while status text and pixel values change.
-    }
-
-    func setManualProgress(shift: Int, target: Int, min: Int, max: Int, state: String) {
-        stateLabel.stringValue = state
-        manualMeter.update(shift: shift, target: target, min: min, max: max)
-        heightLabel.stringValue = target > 0
-            ? String(format: L("本段 %d / %d px"), shift, target)
-            : L("等待首帧")
-        // Do not refit while tracking; status text must not move the HUD.
-    }
-
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
-/// 手动长截图的位移校准条：绿色区域是本次允许提交的滚动范围。
-final class ManualScrollMeterView: NSView {
-    private var shift = 0
-    private var target = 1
-    private var minShift = 0
-    private var maxShift = 1
+// MARK: - SwiftUI 内容
 
-    func update(shift: Int, target: Int, min: Int, max maxShiftValue: Int) {
-        self.shift = Swift.max(0, shift)
-        self.target = Swift.max(1, target)
-        self.minShift = Swift.max(0, min)
-        self.maxShift = Swift.max(self.minShift + 1, maxShiftValue)
-        needsDisplay = true
+struct ScrollingHUDView: View {
+    @ObservedObject var model: ScrollingHUDModel
+    let onFinish: () -> Void
+    let onCancel: () -> Void
+    let onToggleScroll: () -> Void
+    let onChooseAuto: () -> Void
+    let onChooseManual: () -> Void
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            statusBadge
+            if model.manualMode, model.showMeter {
+                manualMeter
+            }
+            divider
+            if model.phase == .choose {
+                ScrollingHUDPill(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
+                ScrollingHUDPill(title: L("精准手动"), icon: .mousePointerClick, style: .secondary, action: onChooseManual)
+                ScrollingHUDPill(title: L("自动滚动"), icon: .play, style: .accentBlue, action: onChooseAuto)
+            } else {
+                ScrollingHUDPill(title: model.isAutoScrolling ? L("暂停") : L("自动滚动"),
+                                 icon: model.isAutoScrolling ? .pause : .play,
+                                 style: model.isAutoScrolling ? .activeOrange : .accentBlue,
+                                 action: onToggleScroll)
+                ScrollingHUDPill(title: L("撤销"), icon: .undo2, style: .secondary, action: onUndo)
+                ScrollingHUDPill(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
+                ScrollingHUDPill(title: L("完成"), icon: .check, style: .primaryWhite, action: onFinish)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(red: 0.10, green: 0.11, blue: 0.13).opacity(0.92))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+        )
+        .clipShape(Capsule(style: .continuous))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let bounds = bounds.insetBy(dx: 1, dy: 2)
-        let radius = bounds.height / 2
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    private var statusBadge: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(model.isAutoScrolling ? Color.orange : Color.green)
+                .frame(width: 7, height: 7)
+            Text(model.stateText)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if !model.heightText.isEmpty {
+                Text(verbatim: "·")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.35))
+                Text(model.heightText)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+    }
 
-        let scale = bounds.width / CGFloat(maxShift)
-        let safe = CGRect(x: bounds.minX + CGFloat(minShift) * scale,
-                          y: bounds.minY,
-                          width: CGFloat(maxShift - minShift) * scale,
-                          height: bounds.height)
-        NSColor.systemGreen.withAlphaComponent(0.78).setFill()
-        NSBezierPath(roundedRect: safe, xRadius: radius, yRadius: radius).fill()
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.18))
+            .frame(width: 1, height: 16)
+    }
 
-        let targetX = min(bounds.maxX, max(bounds.minX, bounds.minX + CGFloat(target) * scale))
-        NSColor.white.withAlphaComponent(0.9).setFill()
-        NSBezierPath(rect: CGRect(x: targetX - 1, y: bounds.minY, width: 2, height: bounds.height)).fill()
-
-        let inSafeZone = shift >= minShift && shift <= maxShift
-        let x = min(bounds.maxX, max(bounds.minX, bounds.minX + CGFloat(shift) * scale))
-        (inSafeZone ? NSColor.systemGreen : NSColor.labelColor).setFill()
-        let dotSize: CGFloat = inSafeZone ? 8 : 6
-        NSBezierPath(ovalIn: CGRect(x: x - dotSize / 2, y: bounds.midY - dotSize / 2, width: dotSize, height: dotSize)).fill()
+    /// 手动长截图的位移校准条：绿色区域是本次允许提交的滚动范围。
+    private var manualMeter: some View {
+        let width: CGFloat = 110, height: CGFloat = 10
+        let maxValue = CGFloat(max(model.maxShift, model.minShift + 1))
+        let scale = width / maxValue
+        let inZone = model.shift >= model.minShift && model.shift <= model.maxShift
+        let dotSize: CGFloat = inZone ? 8 : 6
+        let dotX = min(width, max(0, CGFloat(model.shift) * scale))
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Color.white.opacity(0.16))
+            Capsule().fill(Color.green.opacity(0.82))
+                .frame(width: max(2, CGFloat(model.maxShift - model.minShift) * scale))
+                .offset(x: CGFloat(model.minShift) * scale)
+            Rectangle().fill(Color.white.opacity(0.9))
+                .frame(width: 2, height: height)
+                .offset(x: min(width - 2, max(0, CGFloat(model.target) * scale - 1)))
+            Circle().fill(inZone ? Color.green : Color.white)
+                .frame(width: dotSize, height: dotSize)
+                .offset(x: dotX - dotSize / 2)
+        }
+        .frame(width: width, height: height)
+        .clipShape(Capsule())
+        .padding(.leading, 2)
     }
 }
 
-/// 简单闭包目标（按钮 target/action）
-final class ClosureTarget: NSObject {
-    static let shared = ClosureTarget()
-    var finish: (() -> Void)?
-    var cancel: (() -> Void)?
-    var toggleScroll: (() -> Void)?
-    var chooseAuto: (() -> Void)?
-    var chooseManual: (() -> Void)?
-    var undo: (() -> Void)?
-    @objc func finishTapped() { finish?() }
-    @objc func cancelTapped() { cancel?() }
-    @objc func toggleScrollTapped() { toggleScroll?() }
-    @objc func chooseAutoTapped() { chooseAuto?() }
-    @objc func chooseManualTapped() { chooseManual?() }
-    @objc func undoTapped() { undo?() }
+private struct ScrollingHUDPill: View {
+    enum Style {
+        case secondary
+        case accentBlue
+        case activeOrange
+        case primaryWhite
+    }
+
+    let title: String
+    let icon: LucideIcon
+    let style: Style
+    let action: () -> Void
+    @StateObject private var hover = HoverState()
+
+    private var fillColor: Color {
+        switch style {
+        case .secondary: return Color.white.opacity(hover.isHovered ? 0.20 : 0.12)
+        case .accentBlue: return Color(red: 0.16, green: 0.49, blue: 0.98).opacity(hover.isHovered ? 1.0 : 0.92)
+        case .activeOrange: return Color.orange.opacity(hover.isHovered ? 1.0 : 0.92)
+        case .primaryWhite: return Color.white.opacity(hover.isHovered ? 1.0 : 0.94)
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .primaryWhite: return Color(red: 0.08, green: 0.09, blue: 0.11)
+        case .secondary, .accentBlue, .activeOrange: return .white
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                LucideImage(icon, size: 11)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(Capsule(style: .continuous).fill(fillColor))
+            .contentShape(Capsule(style: .continuous))
+            .opacity(hover.isHovered ? 0.94 : 1.0)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover.isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover.isHovered)
+    }
 }
 
 /// 长截图实时预览：把当前拼接结果缩略显示在旁边

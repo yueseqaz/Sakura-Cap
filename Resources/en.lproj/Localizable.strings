@@ -876,6 +876,7 @@
 "启用外部 MCP 工具" = "Enable External MCP Tools";
 "允许返回截图预览" = "Allow Screenshot Previews";
 "接入方式" = "Setup";
+"向下滚动开始拼接" = "Scroll down to start stitching";
 "把 command 与 args 填到任意 stdio 客户端" = "Fill command and args into any stdio client";
 "复制配置" = "Copy Config";
 "在终端运行命令" = "Run this command in a terminal";

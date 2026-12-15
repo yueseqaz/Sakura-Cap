@@ -559,4 +559,53 @@ enum RecordingProbe {
                          delta < 1 ? "通过" : "偏移"))
         }
     }
+
+    // MARK: - 长截图 HUD 离屏渲染（不依赖屏幕录制权限）
+
+    static let scrollingHUDShotArgument = "--scrolling-hud-shot"
+
+    static func runScrollingHUDShotIfRequested() -> Bool {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: scrollingHUDShotArgument), index + 1 < args.count else { return false }
+        let directory = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+        setvbuf(stdout, nil, _IONBF, 0)
+        MainActor.assumeIsolated {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            Task { @MainActor in
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let window = ScrollingHUDWindow(onFinish: {}, onCancel: {}, onToggleScroll: {},
+                                                 onChooseAuto: {}, onChooseManual: {}, onUndo: {})
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                snapshot(window, to: directory.appendingPathComponent("hud-choose.png"))
+                window.setRunningMode()
+                window.setHeight(1234)
+                window.setScrollState("自动滚动中", running: true)
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                snapshot(window, to: directory.appendingPathComponent("hud-auto.png"))
+                window.setManualMode()
+                window.setManualProgress(shift: 300, target: 340, min: 260, max: 420, state: "再向下滚动约 40 px")
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                snapshot(window, to: directory.appendingPathComponent("hud-manual.png"))
+                NSApp.terminate(nil)
+            }
+            app.run()
+        }
+        return true
+    }
+
+    @MainActor
+    private static func snapshot(_ window: NSWindow, to url: URL) {
+        guard let view = window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize.width > 1 ? view.fittingSize : view.bounds.size
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        // 深色胶囊在白底上不透明；垫一层灰底以便看清胶囊边界
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: url)
+        print("PROBE HUD \(url.lastPathComponent) \(Int(size.width))x\(Int(size.height))")
+    }
 }
