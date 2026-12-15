@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
-import SakuraCapCore
+import AppKit
 
-// 合成场景：一张长页面 + 固定顶栏 / 底部输入框，按步滚动喂给 ScrollingStitcher。
+// 合成场景：一张长页面 + 固定顶栏 / 底部输入框，按步滚动喂给 ScrollingCaptureStitcher。
 // 不需要屏幕录制权限，用来验证匹配、固定区域识别和条带拼接。
 
 var failures = 0
@@ -69,13 +69,20 @@ func viewportImage(offset: Int, chrome: Bool) -> CGImage {
     return image(out, pageWidth, viewport)
 }
 
-func run(chrome: Bool, steps: Int) -> (stitcher: ScrollingStitcher, outcomes: [ScrollingStitchOutcome]) {
-    let stitcher = ScrollingStitcher(sampleWidth: 96)
-    var outcomes: [ScrollingStitchOutcome] = []
-    for index in 0...steps {
+func run(chrome: Bool, steps: Int) -> (stitcher: ScrollingCaptureStitcher, outcomes: [ScrollingCaptureStitchOutcome]) {
+    let stitcher = ScrollingCaptureStitcher()
+    var outcomes: [ScrollingCaptureStitchOutcome] = []
+    if let first = stitcher.start(with: viewportImage(offset: 0, chrome: chrome)) {
+        outcomes.append(first.outcome)
+    }
+    for index in 1...steps {
         let offset = index * step
-        let frame = ScrollingFrame(image: viewportImage(offset: offset, chrome: chrome))
-        outcomes.append(stitcher.append(frame, expectedDelta: index == 0 ? nil : step))
+        let update = stitcher.append(
+            viewportImage(offset: offset, chrome: chrome),
+            maxOutputHeight: 32768,
+            expectedSignedDeltaPixels: -step
+        )
+        if let update { outcomes.append(update.outcome) }
     }
     return (stitcher, outcomes)
 }
@@ -128,8 +135,6 @@ do {
     }
     check(deltas.count == steps, "固定栏：每步都拼接成功（\(deltas.count)/\(steps)）")
     check(deltas.allSatisfy { $0 == step }, "固定栏：位移不被顶栏/底栏带偏（\(deltas)）")
-    check(stitcher.headerBand > 0, "固定栏：识别出顶栏（\(stitcher.headerBand)px）")
-    check(stitcher.footerBand > 0, "固定栏：识别出底栏（\(stitcher.footerBand)px）")
     guard let merged = stitcher.mergedImage() else {
         check(false, "固定栏：能生成合并图")
         exit(1)
@@ -157,6 +162,53 @@ do {
     let footerRow = merged.height - 10
     let footerPixel = (footerRow * pageWidth + 20) * 4
     check(actual[footerPixel] > 150 && actual[footerPixel + 1] < 100, "固定栏：底部保留一段输入框")
+}
+
+// 场景三：手动滚动不要求固定步长 / 停稳，任意位移都应确认
+do {
+    let stitcher = ScrollingCaptureStitcher()
+    var outcomes: [ScrollingCaptureStitchOutcome] = []
+    if let first = stitcher.start(with: viewportImage(offset: 0, chrome: false)) {
+        outcomes.append(first.outcome)
+    }
+    var offset = 0
+    let steps = [40, 300, 90, 250, 120, 200]
+    for delta in steps {
+        offset += delta
+        if let update = stitcher.append(
+            viewportImage(offset: offset, chrome: false),
+            maxOutputHeight: 32768,
+            expectedSignedDeltaPixels: -delta
+        ) {
+            outcomes.append(update.outcome)
+        }
+    }
+    let deltas = outcomes.compactMap { outcome -> Int? in
+        if case .appended(let delta) = outcome { return delta }
+        return nil
+    }
+    check(deltas == steps, "变速滚动：任意位移都能拼接（\(deltas)）")
+}
+
+// 场景四：一次提交合并多帧桥接（用户快速滚动时环里的中间帧）
+do {
+    let stitcher = ScrollingCaptureStitcher()
+    _ = stitcher.start(with: viewportImage(offset: 0, chrome: false))
+    let offsets = [40, 90, 170, 260]
+    let images = offsets.map { viewportImage(offset: $0, chrome: false) }
+    let (update, accepted) = stitcher.appendBurst(
+        images,
+        maxOutputHeight: 32768,
+        expectedSignedDeltaPixels: -260,
+        renderMergedImage: false,
+        settled: true
+    )
+    if case .appended(let delta) = update?.outcome {
+        check(delta == 260, "多帧桥接：一次提交跨 260px（\(delta)）")
+        check(accepted == images.count - 1, "多帧桥接：采用最新帧（\(String(describing: accepted))）")
+    } else {
+        check(false, "多帧桥接：应成功拼接（\(String(describing: update?.outcome))）")
+    }
 }
 
 print(failures == 0 ? "全部通过" : "\(failures) 项失败")

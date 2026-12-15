@@ -87,7 +87,7 @@ final class ScrollingHUDWindow: NSPanel {
         model.phase = .running
         model.manualMode = true
         model.isAutoScrolling = false
-        model.stateText = L("向下滚动，停稳后自动拼接")
+        model.stateText = L("滚动即可，自动拼接")
     }
 
     func setManualStatus(_ message: String) {
@@ -154,7 +154,6 @@ struct ScrollingHUDView: View {
                                  icon: model.isAutoScrolling ? .pause : .play,
                                  style: model.isAutoScrolling ? .activeOrange : .accentBlue,
                                  action: onToggleScroll)
-                HUDPillButton(title: L("撤销"), icon: .undo2, style: .secondary, action: onUndo)
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
                 HUDPillButton(title: L("完成"), icon: .check, style: .primaryWhite, action: onFinish)
             }

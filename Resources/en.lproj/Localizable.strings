@@ -243,6 +243,13 @@
 "识别当前区域" = "Recognize current region";
 "重新框选识别" = "Select a new region";
 "自动滚动中" = "Auto-scrolling";
+"滚动即可，自动拼接" = "Just scroll; stitching happens automatically";
+"滚动中，自动拼接" = "Scrolling; stitching automatically";
+"请保持同一方向滚动" = "Keep scrolling in one direction";
+"没有检测到新内容，可继续或点完成" = "No new content detected; keep scrolling or click Done";
+"已达到最大高度，请点击完成" = "Maximum height reached; click Done";
+"把鼠标移回选区即可继续" = "Move the mouse back into the selection to continue";
+"没有等到稳定画面，已切换手动滚动" = "The view did not settle; switched to manual scrolling";
 "向下滚动，停稳后自动拼接" = "Scroll down; it stitches automatically once settled";
 "自动滚动未能确认重叠，已切换手动滚动" = "Auto-scroll could not confirm an overlap; switched to manual scrolling";
 "自动滚动没有生效，已切换手动滚动" = "Auto-scroll did not move the page; switched to manual scrolling";
