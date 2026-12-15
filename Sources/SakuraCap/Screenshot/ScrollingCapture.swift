@@ -24,14 +24,11 @@ final class ScrollingCapture {
     private var manualMode = false
     private var manualTrackingTask: Task<Void, Never>?
     private var manualLastScrollAt = Date.distantPast
-    private var manualCandidateFrame: CGImage?
+    private var manualCandidateFrame: ScrollingFrame?
     private var manualCandidateShift = 0
     private var manualCandidateReliable = false
     private var manualPreviousCandidateShift: Int?
     private var manualStableSamples = 0
-    private var manualTargetShift = 0
-    private var manualMinShift = 0
-    private var manualMaxShift = 0
 
     func start(region: RegionSelection) {
         // 防重入：已有会话进行中时忽略再次进入。
@@ -125,10 +122,16 @@ final class ScrollingCapture {
 
     private static let scrollMarker: Int64 = 0x53414b555241
 
+    private enum AutoStepOutcome {
+        case committed(delta: Int)
+        case noMovement
+        case failed
+    }
+
     private func startAutoScroll() {
         guard region != nil, !autoScrolling, stitcher.outputHeight > 0 else { return }
         guard PermissionCenter.accessibilityGranted() || PermissionCenter.requestAccessibility() else {
-            beginManualGuidance(message: L("自动滚动需要辅助功能权限，请精准滚动"))
+            beginManualGuidance(message: L("自动滚动需要辅助功能权限，请手动滚动"))
             PermissionCenter.openAccessibilitySettings()
             return
         }
@@ -136,57 +139,97 @@ final class ScrollingCapture {
         manualTrackingTask?.cancel()
         manualTrackingTask = nil
         autoScrolling = true
-        // In automatic mode capture one settled frame per scroll step. The old
-        // Independent sampling of intermediate frames made late stitching
-        // increasingly ambiguous as the page moved.
         hud?.setRunningMode()
         hud?.setScrollState(L("自动滚动中"), running: true)
         autoScrollTask = Task { @MainActor [weak self] in
             var idleSteps = 0
+            var committedSteps = 0
+            // 用保守的初始步长，再根据实际位移校准到约 22% 视口，避免滚动过快。
+            var lineStep = 2
             while let self, self.autoScrolling, !Task.isCancelled {
-                let lines = max(2, min(6, Int(Double(self.viewportHeight) / 220)))
-                var committed = false
-                // 每步最多试三次：先常规步长，不足再补一个更小的步长
-                for attempt in 0..<3 {
-                    guard self.autoScrolling, !Task.isCancelled else { break }
-                    self.postScroll(lines: attempt == 0 ? lines : max(1, lines / 2))
-                    // 不看固定时间，而是等画面真的停稳：连续两次匹配到同一位移才提交
-                    var stable: Int?
-                    var settled: CGImage?
-                    let deadline = Date().addingTimeInterval(0.9)
-                    while Date() < deadline, self.autoScrolling, !Task.isCancelled {
-                        try? await Task.sleep(for: .milliseconds(45))
-                        guard let frame = await self.captureCurrentFrame() else { continue }
-                        let probe = self.stitcher.match(ScrollingFrame(image: frame))
-                        if probe.confident, probe.delta >= 6 {
-                            if let previous = stable, abs(previous - probe.delta) <= 4 {
-                                settled = frame
-                                stable = probe.delta
-                                break
-                            }
-                            stable = probe.delta
-                        } else {
-                            stable = nil
-                        }
-                    }
-                    if let frame = settled {
-                        committed = self.append(frame, expectedDelta: stable)
-                        if committed { break }
-                    }
-                }
-                if committed {
+                let viewport = max(self.viewportHeight, 100)
+                let targetDelta = max(24, Int(Double(viewport) * 0.22))
+                let lines = max(1, min(6, lineStep))
+                self.postScroll(lines: lines)
+                let outcome = await self.waitForAutoStep()
+                guard self.autoScrolling, !Task.isCancelled else { return }
+                switch outcome {
+                case .committed(let delta):
                     idleSteps = 0
-                } else {
+                    committedSteps += 1
+                    let ideal = Double(lines) * Double(targetDelta) / Double(max(delta, 1))
+                    lineStep = max(1, min(6, Int(ideal.rounded())))
+                    // 每步提交后留一点间隔，避免连续滚轮事件叠加成飞速滚动
+                    try? await Task.sleep(for: .milliseconds(160))
+                case .noMovement:
                     idleSteps += 1
-                    // 连续几步都没有新内容：当作已经到底，直接收尾
-                    if idleSteps >= 4 {
-                        self.stopAutoScroll(continueManually: false)
-                        self.finish()
+                    if idleSteps >= 2 {
+                        if committedSteps == 0 {
+                            // 一次都没滚动：选区不可滚动或事件未命中，交给用户手动滚
+                            self.stopAutoScroll(message: L("自动滚动没有生效，已切换手动滚动"),
+                                                continueManually: true)
+                        } else {
+                            self.stopAutoScroll(continueManually: false)
+                            self.finish()
+                        }
                         return
                     }
+                    // 可能是到底，也可能是这一步没生效；加大一点步长再试一次
+                    lineStep = min(6, lines + 1)
+                    try? await Task.sleep(for: .milliseconds(200))
+                case .failed:
+                    // 滚动过头或无法可靠重叠时不盲目继续滚，交给手动模式兜底
+                    self.stopAutoScroll(message: L("自动滚动未能确认重叠，已切换手动滚动"),
+                                        continueManually: true)
+                    return
                 }
             }
         }
+    }
+
+    /// 等待一次自动滚动完全停稳：连续匹配到相同位移后再等一小段确认，才提交这一帧。
+    private func waitForAutoStep() async -> AutoStepOutcome {
+        let deadline = Date().addingTimeInterval(1.8)
+        var stableDelta: Int?
+        var lastProbe: ScrollingMatchResult?
+        var lastSample: ScrollingFrame?
+        while Date() < deadline, autoScrolling, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let frame = await captureCurrentFrame() else { continue }
+            let sample = ScrollingFrame(image: frame)
+            let probe = stitcher.match(sample)
+            lastProbe = probe
+            lastSample = sample
+            guard probe.confident, probe.delta >= 6 else {
+                stableDelta = nil
+                continue
+            }
+            if let previous = stableDelta, abs(previous - probe.delta) <= 4 {
+                // 隔一小段再抓一帧确认画面真的停住，避免滚动动画中途提前提交
+                try? await Task.sleep(for: .milliseconds(110))
+                guard autoScrolling, !Task.isCancelled else { return .failed }
+                guard let confirm = await captureCurrentFrame() else {
+                    stableDelta = nil
+                    continue
+                }
+                let confirmSample = ScrollingFrame(image: confirm)
+                let verify = stitcher.match(confirmSample)
+                lastProbe = verify
+                lastSample = confirmSample
+                guard verify.confident, abs(verify.delta - probe.delta) <= 3 else {
+                    stableDelta = verify.confident ? verify.delta : nil
+                    continue
+                }
+                if append(confirmSample, expectedDelta: verify.delta) {
+                    return .committed(delta: verify.delta)
+                }
+                return .failed
+            }
+            stableDelta = probe.delta
+        }
+        if lastProbe?.reason == "no-movement" { return .noMovement }
+        if let lastSample, stitcher.isUnchanged(lastSample) { return .noMovement }
+        return .failed
     }
 
     private func postScroll(lines: Int) {
@@ -210,40 +253,26 @@ final class ScrollingCapture {
         autoScrollTask?.cancel()
         autoScrollTask = nil
         if continueManually {
-            beginManualGuidance(message: message ?? L("已暂停自动滚动，请精准滚动"))
+            beginManualGuidance(message: message ?? L("已暂停自动滚动，请手动滚动"))
         }
     }
 
-    /// 手动模式不是持续拼接，而是一次只校准一个滚动段。
+    /// 手动模式：正常向下滚动即可，停稳后自动确认重叠并拼接，不再要求滚到某个区间。
     private func beginManualGuidance(message: String? = nil) {
         manualMode = true
         manualTrackingTask?.cancel()
         manualTrackingTask = nil
+        resetManualCandidate()
+        hud?.setManualMode()
+        if let message { hud?.setManualStatus(message) }
+    }
+
+    private func resetManualCandidate() {
         manualCandidateFrame = nil
         manualCandidateShift = 0
         manualCandidateReliable = false
         manualPreviousCandidateShift = nil
         manualStableSamples = 0
-        configureManualTarget()
-        hud?.setManualMode()
-        let guidance = message ?? String(format: L("再向下滚动约 %d px"), manualMinShift)
-        hud?.setManualProgress(shift: 0, target: manualTargetShift,
-                               min: manualMinShift, max: manualMaxShift,
-                               state: guidance)
-    }
-
-    private func configureManualTarget() {
-        let height = viewportHeight
-        guard height > 0 else {
-            manualTargetShift = 0
-            manualMinShift = 0
-            manualMaxShift = 0
-            return
-        }
-        // Aim for roughly half a viewport, retaining enough overlap for a stable match.
-        manualTargetShift = max(12, Int((Double(height) * 0.52).rounded()))
-        manualMinShift = max(8, Int((Double(height) * 0.38).rounded()))
-        manualMaxShift = min(height - 8, Int((Double(height) * 0.66).rounded()))
     }
 
     private func handleUserScroll(_ event: NSEvent) {
@@ -254,9 +283,7 @@ final class ScrollingCapture {
         guard manualMode else { return }
         guard abs(event.scrollingDeltaY) > 0.01 else { return }
         manualLastScrollAt = Date()
-        hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
-                               min: manualMinShift, max: manualMaxShift,
-                               state: L("检测到滚动，请停下"))
+        hud?.setManualStatus(L("检测到滚动，请停下"))
         guard manualTrackingTask == nil else { return }
         manualTrackingTask = Task { @MainActor [weak self] in
             await self?.trackManualScroll()
@@ -271,38 +298,34 @@ final class ScrollingCapture {
                 updateManualCandidate(frame)
             }
             let quietFor = Date().timeIntervalSince(manualLastScrollAt)
-            if quietFor >= 0.32 {
+            if quietFor >= 0.3 {
                 let settleStartedAt = manualLastScrollAt
-                hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
-                                       min: manualMinShift, max: manualMaxShift,
-                                       state: L("正在等待页面稳定"))
-                try? await Task.sleep(for: .milliseconds(160))
-                guard manualMode, !Task.isCancelled else { return }
-                if let frame = await captureCurrentFrame() {
-                    updateManualCandidate(frame)
+                hud?.setManualStatus(L("正在等待页面稳定"))
+                for _ in 0..<3 {
+                    try? await Task.sleep(for: .milliseconds(95))
+                    guard manualMode, !Task.isCancelled else { return }
+                    if let frame = await captureCurrentFrame() {
+                        updateManualCandidate(frame)
+                    }
+                    if manualCandidateReliable && manualStableSamples >= 2 { break }
                 }
-                try? await Task.sleep(for: .milliseconds(110))
-                guard manualMode, !Task.isCancelled else { return }
-                if let frame = await captureCurrentFrame() {
-                    updateManualCandidate(frame)
-                }
-                // A new gesture during the settle window invalidates these samples.
-                // Keep tracking instead of committing a frame from the previous step.
+                // 稳定窗口内又出现新的滚动手势时，继续跟踪新位置
                 guard manualLastScrollAt == settleStartedAt else { continue }
                 commitManualCandidateIfReady()
                 return
             }
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(110))
         }
     }
 
     private func updateManualCandidate(_ frame: CGImage) {
         guard stitcher.outputHeight > 0 else { return }
-        let result = stitcher.match(ScrollingFrame(image: frame))
+        let sample = ScrollingFrame(image: frame)
+        let result = stitcher.match(sample)
         let shift = result.delta
         manualCandidateShift = shift
         manualCandidateReliable = result.confident && shift >= 3
-        manualCandidateFrame = manualCandidateReliable ? frame : nil
+        manualCandidateFrame = manualCandidateReliable ? sample : nil
         if manualCandidateReliable {
             if let previous = manualPreviousCandidateShift, abs(previous - shift) <= 4 {
                 manualStableSamples += 1
@@ -314,54 +337,26 @@ final class ScrollingCapture {
             manualStableSamples = 0
             manualPreviousCandidateShift = nil
         }
-
-        let state: String
-        if !manualCandidateReliable || shift < 3 {
-            state = L("继续滚动，停下后我会校准")
-        } else if shift < manualMinShift {
-            state = String(format: L("再向下滚动约 %d px"), manualMinShift - shift)
-        } else if shift > manualMaxShift {
-            state = String(format: L("向上回退约 %d px"), shift - manualTargetShift)
-        } else {
-            state = L("到位了，停一下")
-        }
-        hud?.setManualProgress(shift: shift, target: manualTargetShift,
-                               min: manualMinShift, max: manualMaxShift, state: state)
     }
 
     private func commitManualCandidateIfReady() {
         guard manualCandidateReliable,
               manualStableSamples >= 2,
               let frame = manualCandidateFrame,
-              manualCandidateShift >= manualMinShift,
-              manualCandidateShift <= manualMaxShift else {
-            let state: String
-            if manualCandidateShift > manualMaxShift {
-                state = L("滚动过多，请向上回滚")
-            } else if manualCandidateShift > 0 && manualCandidateShift < manualMinShift {
-                state = L("滚动距离太小，请再向下滚一点")
+              manualCandidateShift >= 3 else {
+            if manualCandidateShift > 0 {
+                hud?.setManualStatus(L("未找到可靠重叠，请向上回滚一点再试"))
             } else {
-                state = L("未找到可靠重叠，请回到上一段重试")
+                hud?.setManualStatus(L("继续滚动，停下后自动拼接"))
             }
-            hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
-                                   min: manualMinShift, max: manualMaxShift, state: state)
             return
         }
         guard append(frame, expectedDelta: manualCandidateShift) else {
-            hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
-                                   min: manualMinShift, max: manualMaxShift,
-                                   state: L("未找到可靠重叠，请回到上一段重试"))
+            hud?.setManualStatus(L("滚动过多或重叠不足，请向上回滚一点"))
             return
         }
-        manualCandidateFrame = nil
-        manualCandidateShift = 0
-        manualCandidateReliable = false
-        manualPreviousCandidateShift = nil
-        manualStableSamples = 0
-        configureManualTarget()
-        hud?.setManualProgress(shift: 0, target: manualTargetShift,
-                               min: manualMinShift, max: manualMaxShift,
-                               state: L("已拼接，请向下滚动至绿色区域"))
+        resetManualCandidate()
+        hud?.setManualStatus(L("已拼接，继续向下滚动"))
     }
 
     private func captureCurrentFrame() async -> CGImage? {
@@ -422,8 +417,13 @@ final class ScrollingCapture {
 
     @discardableResult
     private func append(_ frame: CGImage, expectedDelta: Int? = nil) -> Bool {
+        append(ScrollingFrame(image: frame), expectedDelta: expectedDelta)
+    }
+
+    @discardableResult
+    private func append(_ frame: ScrollingFrame, expectedDelta: Int? = nil) -> Bool {
         viewportHeight = frame.height
-        let outcome = stitcher.append(ScrollingFrame(image: frame), expectedDelta: expectedDelta)
+        let outcome = stitcher.append(frame, expectedDelta: expectedDelta)
         switch outcome {
         case .initialized, .appended:
             updateHUD()
@@ -475,22 +475,13 @@ final class ScrollingCapture {
     private func undoLastSegment() {
         guard !autoScrolling else { return }
         guard stitcher.undo() else {
-            hud?.setManualProgress(shift: manualCandidateShift, target: manualTargetShift,
-                                   min: manualMinShift, max: manualMaxShift,
-                                   state: L("还没有可撤销的段落"))
+            hud?.setManualStatus(L("还没有可撤销的段落"))
             return
         }
-        manualCandidateFrame = nil
-        manualCandidateShift = 0
-        manualCandidateReliable = false
-        manualPreviousCandidateShift = nil
-        manualStableSamples = 0
-        configureManualTarget()
+        resetManualCandidate()
         updateHUD()
         if manualMode {
-            hud?.setManualProgress(shift: 0, target: manualTargetShift,
-                                   min: manualMinShift, max: manualMaxShift,
-                                   state: L("已撤销上一段，请重新滚动至绿色区域"))
+            hud?.setManualStatus(L("已撤销上一段，请继续向下滚动"))
         }
     }
 

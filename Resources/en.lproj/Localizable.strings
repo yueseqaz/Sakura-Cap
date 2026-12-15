@@ -243,6 +243,15 @@
 "识别当前区域" = "Recognize current region";
 "重新框选识别" = "Select a new region";
 "自动滚动中" = "Auto-scrolling";
+"向下滚动，停稳后自动拼接" = "Scroll down; it stitches automatically once settled";
+"自动滚动未能确认重叠，已切换手动滚动" = "Auto-scroll could not confirm an overlap; switched to manual scrolling";
+"自动滚动没有生效，已切换手动滚动" = "Auto-scroll did not move the page; switched to manual scrolling";
+"已暂停自动滚动，请手动滚动" = "Auto-scroll paused; scroll manually";
+"未找到可靠重叠，请向上回滚一点再试" = "No reliable overlap; scroll back up a little and retry";
+"继续滚动，停下后自动拼接" = "Keep scrolling; it stitches once you stop";
+"滚动过多或重叠不足，请向上回滚一点" = "Scrolled too far or too little overlap; scroll back up a little";
+"已拼接，继续向下滚动" = "Stitched; keep scrolling down";
+"已撤销上一段，请继续向下滚动" = "Undid the last step; keep scrolling down";
 "自动滚动需要辅助功能权限，请手动滚动" = "Accessibility access required; scroll manually";
 "所有显示器并行录制（每屏各存一份）" = "Record all displays in parallel (one file each)";
 "显示器 %d" = "Display %d";

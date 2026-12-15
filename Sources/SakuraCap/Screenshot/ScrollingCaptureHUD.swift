@@ -14,11 +14,6 @@ final class ScrollingHUDModel: ObservableObject {
     @Published var heightText = ""
     @Published var isAutoScrolling = false
     @Published var manualMode = false
-    @Published var showMeter = false
-    @Published var shift = 0
-    @Published var target = 0
-    @Published var minShift = 0
-    @Published var maxShift = 1
 }
 
 /// 长截图时的悬浮控制条：深色高对比胶囊（压在白网页和暗色编辑器上都清晰），
@@ -78,7 +73,6 @@ final class ScrollingHUDWindow: NSPanel {
         model.heightText = ""
         model.isAutoScrolling = false
         model.manualMode = false
-        model.showMeter = false
     }
 
     /// 选定滚动方式后：展示运行态控件
@@ -87,15 +81,20 @@ final class ScrollingHUDWindow: NSPanel {
         model.stateText = L("正在准备采集…")
         model.isAutoScrolling = true
         model.manualMode = false
-        model.showMeter = false
     }
 
     func setManualMode() {
         model.phase = .running
         model.manualMode = true
-        model.showMeter = true
         model.isAutoScrolling = false
-        model.stateText = L("向下滚动开始拼接")
+        model.stateText = L("向下滚动，停稳后自动拼接")
+    }
+
+    func setManualStatus(_ message: String) {
+        model.phase = .running
+        model.manualMode = true
+        model.isAutoScrolling = false
+        model.stateText = message
     }
 
     func setHeight(_ height: Int) {
@@ -105,20 +104,6 @@ final class ScrollingHUDWindow: NSPanel {
     func setScrollState(_ message: String, running: Bool) {
         model.stateText = message
         model.isAutoScrolling = running
-    }
-
-    func setManualProgress(shift: Int, target: Int, min: Int, max: Int, state: String) {
-        model.phase = .running
-        model.manualMode = true
-        model.showMeter = true
-        model.stateText = state
-        model.shift = shift
-        model.target = target
-        model.minShift = min
-        model.maxShift = max
-        model.heightText = target > 0
-            ? String(format: L("本段 %d / %d px"), shift, target)
-            : L("等待首帧")
     }
 
     // MARK: - 布局
@@ -159,13 +144,10 @@ struct ScrollingHUDView: View {
     var body: some View {
         HStack(spacing: 8) {
             statusBadge
-            if model.manualMode, model.showMeter {
-                manualMeter
-            }
             divider
             if model.phase == .choose {
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary, action: onCancel)
-                HUDPillButton(title: L("精准手动"), icon: .mousePointerClick, style: .secondary, action: onChooseManual)
+                HUDPillButton(title: L("手动滚动"), icon: .mousePointerClick, style: .secondary, action: onChooseManual)
                 HUDPillButton(title: L("自动滚动"), icon: .play, style: .accentBlue, action: onChooseAuto)
             } else {
                 HUDPillButton(title: model.isAutoScrolling ? L("暂停") : L("自动滚动"),
@@ -222,30 +204,6 @@ struct ScrollingHUDView: View {
             .frame(width: 1, height: 16)
     }
 
-    /// 手动长截图的位移校准条：绿色区域是本次允许提交的滚动范围。
-    private var manualMeter: some View {
-        let width: CGFloat = 110, height: CGFloat = 10
-        let maxValue = CGFloat(max(model.maxShift, model.minShift + 1))
-        let scale = width / maxValue
-        let inZone = model.shift >= model.minShift && model.shift <= model.maxShift
-        let dotSize: CGFloat = inZone ? 8 : 6
-        let dotX = min(width, max(0, CGFloat(model.shift) * scale))
-        return ZStack(alignment: .leading) {
-            Capsule().fill(Color.white.opacity(0.16))
-            Capsule().fill(Color.green.opacity(0.82))
-                .frame(width: max(2, CGFloat(model.maxShift - model.minShift) * scale))
-                .offset(x: CGFloat(model.minShift) * scale)
-            Rectangle().fill(Color.white.opacity(0.9))
-                .frame(width: 2, height: height)
-                .offset(x: min(width - 2, max(0, CGFloat(model.target) * scale - 1)))
-            Circle().fill(inZone ? Color.green : Color.white)
-                .frame(width: dotSize, height: dotSize)
-                .offset(x: dotX - dotSize / 2)
-        }
-        .frame(width: width, height: height)
-        .clipShape(Capsule())
-        .padding(.leading, 2)
-    }
 }
 
 /// 长截图实时预览：把当前拼接结果缩略显示在旁边

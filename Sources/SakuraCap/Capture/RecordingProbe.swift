@@ -585,7 +585,7 @@ enum RecordingProbe {
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 snapshot(window, to: directory.appendingPathComponent("hud-auto.png"))
                 window.setManualMode()
-                window.setManualProgress(shift: 300, target: 340, min: 260, max: 420, state: "再向下滚动约 40 px")
+                window.setManualStatus("检测到滚动，请停下")
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 snapshot(window, to: directory.appendingPathComponent("hud-manual.png"))
                 NSApp.terminate(nil)

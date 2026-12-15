@@ -87,10 +87,52 @@ public final class ScrollingStitcher {
 
     // MARK: - 匹配
 
+    /// 当前帧与上一提交帧在内容区是否基本没有变化（用于判断到底/未移动）。
+    public func isUnchanged(_ next: ScrollingFrame) -> Bool {
+        guard let prev = lastFrame, prev.height == next.height, next.height > 8 else { return false }
+        let h = next.height
+        let top = min(h / 3, max(headerBand, Int(Double(h) * 0.04)))
+        let bottom = min(h / 3, max(footerBand, Int(Double(h) * 0.04)))
+        let left = min(sampleWidth / 2, max(leftBand, 2))
+        let right = min(sampleWidth / 2, max(rightBand, 2))
+        let contentBottom = max(top + 4, h - bottom)
+        let columns = max(2, sampleWidth - left - right)
+        var visible = 0, same = 0
+        var y = top
+        while y < contentBottom {
+            if rowContrast(prev.gray, row: y * sampleWidth, left: left, columns: columns) >= 10 {
+                visible += 1
+                if rowDifference(prev.gray, y * sampleWidth, next.gray, y * sampleWidth,
+                                 left: left, columns: columns) <= 12 {
+                    same += 1
+                }
+            }
+            y += 2
+        }
+        guard visible >= 3 else {
+            // 低对比度页面（大面积纯色/渐变）：没有可投票的对比行时退回平均像素差判断
+            var sum = 0, count = 0
+            var y = top
+            while y < contentBottom {
+                let row = y * sampleWidth
+                for x in stride(from: left, to: left + columns, by: 2) {
+                    sum += abs(Int(prev.gray[row + x]) - Int(next.gray[row + x]))
+                    count += 1
+                }
+                y += 2
+            }
+            return count > 0 && Double(sum) / Double(count) <= 6
+        }
+        return Double(same) / Double(visible) >= 0.9
+    }
+
     /// 只做匹配，不落库：手动模式用它显示"还要滚多少"。
     public func match(_ next: ScrollingFrame, expectedDelta: Int? = nil) -> ScrollingMatchResult {
         guard let prev = lastFrame, prev.height == next.height, next.height > 8 else {
             return ScrollingMatchResult(delta: 0, confident: false, reason: "no-base")
+        }
+        if isUnchanged(next) {
+            return ScrollingMatchResult(delta: 0, confident: false, reason: "no-movement")
         }
         let h = next.height
         let top = min(h / 3, max(headerBand, Int(Double(h) * 0.04)))
