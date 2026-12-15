@@ -13,11 +13,17 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private var window: OnboardingWindow?
     private var model: OnboardingFlowModel?
-    private var isTerminatingForRelaunch = false
+    private var isAppTerminating = false
+    private var terminateObserver: NSObjectProtocol?
 
-    /// 重启前调用：随后的窗口关闭不应把引导标记为已完成。
-    func prepareForTermination() {
-        isTerminatingForRelaunch = true
+    override init() {
+        super.init()
+        // 退出应用（含系统设置的「退出并重新打开」与 ⌘Q）触发的关窗不算完成引导
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.isAppTerminating = true }
+        }
     }
 
     func show() {
@@ -67,8 +73,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     /// 关掉即视为已看过，避免每次启动都弹（菜单里仍可重新打开）。
     func windowWillClose(_ notification: Notification) {
-        if isTerminatingForRelaunch {
-            isTerminatingForRelaunch = false
+        if isAppTerminating {
             model?.permissions.stop()
             model = nil
             window = nil
@@ -86,7 +91,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     /// 退出并重新打开当前应用（用于需要重启才生效的授权）。
     func relaunch() {
         let bundlePath = Bundle.main.bundleURL.path
-        prepareForTermination()
+        isAppTerminating = true
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "sleep 1; open -n \(bundlePath.quotedForShell)"]
