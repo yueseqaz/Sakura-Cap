@@ -270,7 +270,7 @@ private struct RecordingHUDView: View {
                 devices: CaptureDevices.microphones().map { ($0.uniqueID, $0.localizedName) },
                 onSelect: selectMicrophone
             )
-            .frame(width: 24, height: 24)
+            .frame(width: 28, height: 28)
             .help(L("麦克风"))
             inputToggle(.volume2, on: settings.recordSystemAudio, help: L("系统声音")) {
                 withAnimation(Motion.quick(reduceMotion)) {
@@ -286,7 +286,7 @@ private struct RecordingHUDView: View {
                 devices: CameraPiP.shared.devices.map { ($0.uniqueID, $0.localizedName) },
                 onSelect: selectCamera
             )
-            .frame(width: 24, height: 24)
+            .frame(width: 28, height: 28)
             .help(L("摄像头画中画"))
             inputToggle(.mousePointerClick, on: settings.clickIndicatorEnabled, help: L("鼠标点击标记")) {
                 withAnimation(Motion.quick(reduceMotion)) {
@@ -376,9 +376,9 @@ private struct RecordingHUDView: View {
 
     private func inputToggle(_ icon: LucideIcon, on: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            LucideImage(icon, size: 12)
+            LucideImage(icon, size: 15)
                 .foregroundStyle(on ? Color.white : Color.white.opacity(0.75))
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
                 .background(Circle().fill(on ? HUDChrome.accentBlue : Color.white.opacity(0.12)))
                 .contentShape(Circle())
         }
@@ -461,9 +461,9 @@ struct InputMenuButton: NSViewRepresentable {
     let onSelect: (String) -> Void
 
     func makeNSView(context: Context) -> HoverIconButton {
-        let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+        let button = HoverIconButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
         button.appearance = NSAppearance(named: .darkAqua)
-        button.cornerRadius = 12
+        button.cornerRadius = 14
         button.showsActiveBorder = false
         button.hoverFillColor = NSColor.white.withAlphaComponent(0.16)
         button.pressFillColor = NSColor.white.withAlphaComponent(0.26)
@@ -479,7 +479,7 @@ struct InputMenuButton: NSViewRepresentable {
 
     func updateNSView(_ button: HoverIconButton, context: Context) {
         context.coordinator.parent = self
-        button.image = icon.image(size: 12, accessibilityDescription: toggleTitle)
+        button.image = icon.image(size: 15, accessibilityDescription: toggleTitle)
         button.setAccessibilityLabel(toggleTitle)
         button.isActiveState = isOn
     }
