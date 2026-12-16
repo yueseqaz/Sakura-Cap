@@ -19,9 +19,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusMenu = NSMenu()
     private var cancellables = Set<AnyCancellable>()
 
-    /// The 17-point aperture fits the 22-point menu bar slot in every recording state.
+    /// 17pt 取景/裁剪图标，适配 22pt 菜单栏槽位；主色为粉色。
     private func baseIcon(tint: NSColor) -> NSImage {
-        LucideIcon.aperture.tintedImage(tint, size: 17, accessibilityDescription: "Sakura-Cap")
+        LucideIcon.crop.tintedImage(tint, size: 17, accessibilityDescription: "Sakura-Cap")
     }
 
     init(controller: RecordingController) {
@@ -33,7 +33,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.viewModel = viewModel
 
         if let button = item.button {
-            button.image = baseIcon(tint: .systemYellow)
+            button.image = baseIcon(tint: .systemPink)
             button.imageScaling = .scaleProportionallyDown
             button.imagePosition = .imageOnly
         }
@@ -514,16 +514,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 } else {
                     startRainbowIcon()
                 }
-            } else if audioState == .paused || audioState == .ready {
+            } else if audioState == .paused {
                 button.image = baseIcon(tint: .systemOrange)
             } else {
-                button.image = baseIcon(tint: .systemYellow)
+                button.image = baseIcon(tint: .systemPink)
             }
             button.title = ""
         case .ready:
             // 已选定范围、待用户确认开始
             button.contentTintColor = nil
-            button.image = baseIcon(tint: .systemOrange)
+            button.image = baseIcon(tint: .systemPink)
             button.title = ""
         case .preparing, .countdown:
             button.contentTintColor = nil
