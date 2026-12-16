@@ -9,10 +9,15 @@ final class WindowCaptureStore: ObservableObject {
     static let shared = WindowCaptureStore()
     private var pending: SCContentFilter?
     private var pendingName: String = ""
+    private var pendingBounds: NSRect?
+    private var pendingDisplayID: CGDirectDisplayID?
 
     func set(_ filter: SCContentFilter, name: String) {
         pending = filter
         pendingName = name
+        let bounds = Self.appKitBounds(for: filter)
+        pendingBounds = bounds
+        pendingDisplayID = bounds.flatMap { Self.displayID(intersecting: $0) }
         objectWillChange.send()
     }
 
@@ -20,6 +25,8 @@ final class WindowCaptureStore: ObservableObject {
         defer {
             pending = nil
             pendingName = ""
+            pendingBounds = nil
+            pendingDisplayID = nil
             objectWillChange.send()
         }
         guard let pending else { return nil }
@@ -27,13 +34,47 @@ final class WindowCaptureStore: ObservableObject {
     }
 
     func clear() {
-        let hadPending = pending != nil
+        let hadPending = pending != nil || pendingBounds != nil || pendingDisplayID != nil
         pending = nil
         pendingName = ""
+        pendingBounds = nil
+        pendingDisplayID = nil
         if hadPending { objectWillChange.send() }
     }
 
     var hasPending: Bool { pending != nil }
+
+    /// 选中窗口在 AppKit 全局坐标中的位置与所在屏幕，供 HUD 定位与边框提示使用。
+    var pendingTarget: (displayID: CGDirectDisplayID?, bounds: NSRect?) {
+        (pendingDisplayID, pendingBounds)
+    }
+
+    /// SCContentFilter.contentRect 使用全局左上原点；转成 AppKit 左下原点。
+    private static func appKitBounds(for filter: SCContentFilter) -> NSRect? {
+        guard #available(macOS 14.0, *) else { return nil }
+        let rect = filter.contentRect
+        guard rect.width > 1, rect.height > 1, rect.width.isFinite, rect.height.isFinite else { return nil }
+        let primaryHeight = ScreenCoordinate.primaryScreenHeight > 0
+            ? ScreenCoordinate.primaryScreenHeight
+            : (NSScreen.screens.first?.frame.height ?? 0)
+        guard primaryHeight > 0 else { return nil }
+        return NSRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    private static func displayID(intersecting bounds: NSRect) -> CGDirectDisplayID? {
+        var best: (id: CGDirectDisplayID, area: CGFloat)?
+        for screen in NSScreen.screens {
+            let hit = screen.frame.intersection(bounds)
+            guard !hit.isNull, hit.width > 0, hit.height > 0 else { continue }
+            let area = hit.width * hit.height
+            if best == nil || area > best!.area {
+                best = (screen.displayID, area)
+            }
+        }
+        if let best { return best.id }
+        return (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? NSScreen.main ?? NSScreen.screens.first)?.displayID
+    }
 }
 
 /// 系统共享选择器：让用户选一个窗口来录制（macOS 14+）。

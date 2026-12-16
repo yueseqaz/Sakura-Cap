@@ -37,6 +37,23 @@ struct AutomationRecordingConfiguration {
     var colorSpace: ColorSpaceOption
 }
 
+/// 本次录制会话的目标屏幕/区域/窗口（运行时状态，不写入设置）。
+enum RecordingSessionTarget: Equatable {
+    case display(CGDirectDisplayID)
+    case allDisplays
+    case region(RegionSelection)
+    case window(bounds: NSRect?, displayID: CGDirectDisplayID?)
+
+    var primaryDisplayID: CGDirectDisplayID? {
+        switch self {
+        case .display(let id): return id
+        case .allDisplays: return nil
+        case .region(let region): return region.displayID
+        case .window(_, let displayID): return displayID
+        }
+    }
+}
+
 /// 录制状态机：idle → preparing → countdown → recording → finalizing → idle。
 /// 对外唯一入口（toggle/start/stop），面板、快捷键、菜单都走它。
 @MainActor
@@ -51,6 +68,10 @@ final class RecordingController: ObservableObject {
     @Published private(set) var state: State = .idle
     /// 用户是否已经明确选过录制方式/目标（菜单打开 HUD 时默认未选）
     @Published private(set) var targetChosen = false
+    /// 本次录制会话的明确目标；不再靠上次设置猜屏幕
+    @Published private(set) var sessionTarget: RecordingSessionTarget?
+    /// 点菜单栏时鼠标所在屏幕，用于 HUD 默认落点（并行录制也用它作为 HUD 所在屏）
+    @Published private(set) var preferredDisplayID: CGDirectDisplayID?
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var isPaused = false
     @Published private(set) var measuredFPS = 0
@@ -92,6 +113,30 @@ final class RecordingController: ObservableObject {
         }
     }
 
+    /// 点击菜单栏那一刻确定 HUD 所在屏
+    func pinHUDDisplay(_ id: CGDirectDisplayID) {
+        preferredDisplayID = id
+    }
+
+    /// 设定本次录制的明确目标（显示/区域/窗口/全部屏）
+    func setSessionTarget(_ target: RecordingSessionTarget?) {
+        if let id = target?.primaryDisplayID {
+            preferredDisplayID = id
+        }
+        sessionTarget = target
+    }
+
+    /// HUD 该显示在哪块屏幕：优先本次目标，其次点击菜单栏时的屏幕
+    var hudDisplayID: CGDirectDisplayID? {
+        sessionTarget?.primaryDisplayID ?? preferredDisplayID
+    }
+
+    func clearSessionTarget() {
+        sessionTarget = nil
+        preferredDisplayID = nil
+        targetChosen = false
+    }
+
     /// 选择完成后进入「待开始」：不立即采集，等用户点「开始录制」
     func arm() {
         guard state == .idle || state == .ready else { return }
@@ -105,6 +150,7 @@ final class RecordingController: ObservableObject {
         guard state == .idle else { return }
         banner = nil
         WindowCaptureStore.shared.clear()
+        sessionTarget = nil
         targetChosen = false
         state = .ready
     }
@@ -122,7 +168,7 @@ final class RecordingController: ObservableObject {
     func cancelArmed() {
         guard state == .ready else { return }
         WindowCaptureStore.shared.clear()
-        targetChosen = false
+        clearSessionTarget()
         state = .idle
     }
 
@@ -154,6 +200,8 @@ final class RecordingController: ObservableObject {
     func startForAutomation(_ configuration: AutomationRecordingConfiguration,
                             completion: @escaping ([URL], TimeInterval, String?) -> Void) -> Bool {
         guard state == .idle else { return false }
+        sessionTarget = nil
+        preferredDisplayID = nil
         automationConfiguration = configuration
         automationCompletion = completion
         beginStart()
@@ -490,6 +538,7 @@ final class RecordingController: ObservableObject {
         automationConfiguration = nil
         startTask = nil
         elapsed = 0
+        clearSessionTarget()
         state = .idle
         completion?(saved.map(\.url), duration, saved.isEmpty ? banner : nil)
         if automation == nil, let first = saved.first, settings.autoTrimAfterRecording {

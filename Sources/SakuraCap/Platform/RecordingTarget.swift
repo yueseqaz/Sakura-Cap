@@ -20,6 +20,19 @@ enum RecordingTarget {
                 return regionRect(rect, on: screen)
             }
         }
+        if let target = RecordingController.active?.sessionTarget {
+            switch target {
+            case .display(let id):
+                return NSScreen.screens.first { $0.displayID == id }?.frame
+            case .allDisplays:
+                return (NSScreen.screens.first { $0.displayID == CGMainDisplayID() } ?? NSScreen.screens.first)?.frame
+            case .region(let region):
+                guard let screen = NSScreen.screens.first(where: { $0.displayID == region.displayID }) else { return nil }
+                return regionRect(region.sckRect, on: screen)
+            case .window(let bounds, _):
+                if let bounds { return bounds }
+            }
+        }
         let settings = AppSettings.shared
         if settings.captureMode == .region, let region = settings.lastRegion,
            let screen = NSScreen.screens.first(where: { $0.displayID == region.displayID }) {

@@ -27,6 +27,15 @@ final class RecordingHUDController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.sync() }
             .store(in: &cancellables)
+        controller.$sessionTarget
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.targetChanged() }
+            .store(in: &cancellables)
+        controller.$preferredDisplayID
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.targetChanged() }
+            .store(in: &cancellables)
+        RecordingFrameOverlayController.shared.attach(controller: controller)
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -97,6 +106,11 @@ final class RecordingHUDController {
         setFrameProgrammatically(window, frame: targetFrame, animate: animate)
     }
 
+    private func targetChanged() {
+        guard let window, window.isVisible, controller.state != .idle else { return }
+        resizeToFit(animate: true)
+    }
+
     private func hide() {
         userMoved = false
         guard let window, window.isVisible else { return }
@@ -149,9 +163,13 @@ final class RecordingHUDController {
         if controller.automationConfiguration != nil, let target = RecordingTarget.rect() {
             return NSScreen.screens.first { $0.frame.intersects(target) }
         }
-        let displayID = settings.captureMode == .region
+        if let displayID = controller.hudDisplayID,
+           let screen = NSScreen.screens.first(where: { $0.displayID == displayID }) {
+            return screen
+        }
+        let fallbackID = settings.captureMode == .region
             ? settings.lastRegion?.displayID : settings.selectedDisplayID
-        if let displayID, let screen = NSScreen.screens.first(where: { $0.displayID == displayID }) {
+        if let fallbackID, let screen = NSScreen.screens.first(where: { $0.displayID == fallbackID }) {
             return screen
         }
         return NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
@@ -209,6 +227,10 @@ private struct RecordingHUDView: View {
                 Circle().fill(Color.green).frame(width: 7, height: 7)
                 Text(L("准备就绪")).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HUDChrome.primaryText)
+                if settings.allDisplaysParallel {
+                    Text(L("所有显示器")).font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(HUDChrome.secondaryText)
+                }
                 Spacer(minLength: 4)
                 recordingModeSelector
                 Rectangle().fill(HUDChrome.divider).frame(width: 1, height: 16)
@@ -460,6 +482,10 @@ private struct RecordingHUDView: View {
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .frame(minWidth: 46, alignment: .leading)
+            if settings.allDisplaysParallel {
+                Text(L("所有显示器")).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(HUDChrome.secondaryText)
+            }
         }
 
         Rectangle()

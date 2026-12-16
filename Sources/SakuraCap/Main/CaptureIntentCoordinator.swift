@@ -115,10 +115,12 @@ final class CaptureIntentCoordinator {
             settings.captureMode = .display
             settings.allDisplaysParallel = false
             settings.selectedDisplayID = id
+            controller.setSessionTarget(.display(id))
         case .region(let region):
             settings.captureMode = .region
             settings.updateRegion(region)
             RegionFrameOverlay.shared.show(region: region)
+            controller.setSessionTarget(.region(region))
         }
         // 选择完成后不立即开录：进入待开始状态，由 HUD 上的「开始录制」确认
         controller.arm()

@@ -191,13 +191,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // 等菜单收起后显示现有底部录制 HUD（准备就绪状态）
         DispatchQueue.main.async { [weak self] in
             guard let self, self.controller.state == .idle else { return }
-            let settings = AppSettings.shared
-            if settings.captureMode == .region, settings.lastRegion == nil {
-                settings.captureMode = .display
+            // 点菜单栏那一刻鼠标所在屏就是这次 HUD 的默认屏幕（与上次设置无关）
+            if let screen = self.screenUnderMouse() {
+                self.controller.pinHUDDisplay(screen.displayID)
             }
-            if settings.captureMode == .display, !settings.allDisplaysParallel, let screen = self.screenUnderMouse() {
-                settings.selectedDisplayID = screen.displayID
-            }
+            RegionFrameOverlay.shared.hide()
             self.controller.openHUD()
         }
     }
@@ -213,9 +211,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .fullScreen:
             WindowCaptureStore.shared.clear()
             RegionFrameOverlay.shared.hide()
-            AppSettings.shared.captureMode = .display
-            if !AppSettings.shared.allDisplaysParallel, let screen = screenUnderMouse() {
-                AppSettings.shared.selectedDisplayID = screen.displayID
+            let settings = AppSettings.shared
+            settings.captureMode = .display
+            let screen = screenUnderMouse()
+            if !settings.allDisplaysParallel, let screen {
+                settings.selectedDisplayID = screen.displayID
+            }
+            if let screen {
+                controller.pinHUDDisplay(screen.displayID)
+            }
+            if settings.allDisplaysParallel {
+                controller.setSessionTarget(.allDisplays)
+            } else if let screen {
+                controller.setSessionTarget(.display(screen.displayID))
             }
             if controller.state == .ready {
                 controller.confirmTarget()
@@ -244,6 +252,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // 并行录制开启时无需点选屏幕（点选流程会把开关改回单屏）：直接待开始，录全部显示器
         if AppSettings.shared.allDisplaysParallel {
             AppSettings.shared.captureMode = .display
+            if let screen = screenUnderMouse() {
+                controller.pinHUDDisplay(screen.displayID)
+            }
+            controller.setSessionTarget(.allDisplays)
             controller.arm()
             return
         }
@@ -309,18 +321,24 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 showScreenCapturePermissionAlert()
                 return
             }
-            let restoreRegionOnCancel = controller.state == .ready
-                && AppSettings.shared.captureMode == .region
-                && AppSettings.shared.lastRegion != nil
+            let previousTarget = controller.sessionTarget
+            let restoreRegion: RegionSelection? = {
+                guard controller.state == .ready, controller.targetChosen,
+                      case .region(let region) = previousTarget else { return nil }
+                return region
+            }()
             WindowCaptureStore.shared.clear()
             RegionFrameOverlay.shared.hide()
             WindowPicker.shared.onPicked = { [weak self] in
+                guard let self else { return }
+                let target = WindowCaptureStore.shared.pendingTarget
                 RegionFrameOverlay.shared.hide()
-                self?.controller.arm()
+                self.controller.setSessionTarget(.window(bounds: target.bounds, displayID: target.displayID))
+                self.controller.arm()
             }
             WindowPicker.shared.onCancelled = {
-                if restoreRegionOnCancel, let region = AppSettings.shared.lastRegion {
-                    RegionFrameOverlay.shared.show(region: region)
+                if let restoreRegion {
+                    RegionFrameOverlay.shared.show(region: restoreRegion)
                 }
             }
             WindowPicker.shared.present()
