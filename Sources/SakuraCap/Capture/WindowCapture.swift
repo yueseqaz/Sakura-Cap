@@ -80,15 +80,18 @@ final class WindowCaptureStore: ObservableObject {
 /// 系统共享选择器：让用户选一个窗口来录制（macOS 14+）。
 @available(macOS 14.0, *)
 @MainActor
-final class WindowPicker: NSObject, @preconcurrency SCContentSharingPickerObserver {
+final class WindowPicker: NSObject, ObservableObject, @preconcurrency SCContentSharingPickerObserver {
     static let shared = WindowPicker()
     var onPicked: (() -> Void)?
     var onCancelled: (() -> Void)?
+    /// 系统窗口选择器是否正在展示；供录制模式提示等外围层订阅。
+    @Published private(set) var isPresenting = false
 
     private func finishPicking() {
         let callback = onPicked
         onPicked = nil
         onCancelled = nil
+        isPresenting = false
         callback?()
     }
 
@@ -96,10 +99,12 @@ final class WindowPicker: NSObject, @preconcurrency SCContentSharingPickerObserv
         let callback = onCancelled
         onPicked = nil
         onCancelled = nil
+        isPresenting = false
         callback?()
     }
 
     func present() {
+        isPresenting = true
         let picker = SCContentSharingPicker.shared
         var configuration = SCContentSharingPickerConfiguration()
         configuration.allowedPickerModes = [.singleWindow]
@@ -128,6 +133,7 @@ final class WindowPicker: NSObject, @preconcurrency SCContentSharingPickerObserv
         SCContentSharingPicker.shared.isActive = false
         onPicked = nil
         onCancelled = nil
+        isPresenting = false
         Log.app.error("共享选择器启动失败: \(error.localizedDescription, privacy: .public)")
     }
 }

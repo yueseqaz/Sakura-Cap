@@ -24,6 +24,7 @@ members:
   PanelView+Services.swift: 翻译与 MiMo 设置，承载密钥、音色、风格和试听。
   PanelViewModel.swift: 设置视图模型，刷新权限并连接录制状态。
   RecordingHUD.swift: 录制控制条，承载准备状态、录制方式、帧率/分辨率、设备菜单与录制命令。
+  RecordingModeHintOverlay.swift: 录制准备提示浮层，在未选定录制模式时显示屏幕提示词。
   RecordingFrameOverlay.swift: 录制目标边框提示，按会话目标框住被录屏幕/窗口且不进入采集。
   RegionSelection/: 录制区域、窗口和显示器的可视化选择层。
   SettingsAppearance.swift: 界面颜色令牌、控件样式与动态外观表面。

@@ -6,7 +6,7 @@ import AppKit
 import SwiftUI
 
 /// 开屏 + 引导窗口：约 85% 屏幕（最大 1080×720），带红绿灯的普通窗口。
-/// 展示期间显示在 Cmd+Tab 中，关闭后退回菜单栏模式。
+/// 全程保持菜单栏 accessory 模式：不占 Dock，也不进入 Cmd+Tab。
 @MainActor
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let shared = OnboardingWindowController()
@@ -29,7 +29,6 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if window == nil {
             let model = OnboardingFlowModel()
@@ -92,7 +91,6 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             model?.permissions.stop()
             model = nil
             window = nil
-            restoreActivationPolicy(excluding: notification.object as? NSWindow)
         }
         if isAppTerminating { return }
         if isCompletingFlow {
@@ -114,15 +112,6 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
-    private func restoreActivationPolicy(excluding closing: NSWindow? = nil) {
-        let hasOtherNormalWindow = NSApp.windows.contains {
-            $0 !== closing && $0.isVisible && $0.level == .normal
-                && !($0 is NSPanel) && $0.styleMask.contains(.titled)
-        }
-        if !hasOtherNormalWindow {
-            NSApp.setActivationPolicy(.accessory)
-        }
-    }
 }
 
 final class OnboardingWindow: NSWindow {

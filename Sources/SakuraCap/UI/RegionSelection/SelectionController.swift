@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreGraphics
 
 /// 选择意图（菜单「开始录制」子菜单 / 设置面板入口）：
@@ -27,7 +28,7 @@ enum SelectionResult {
 }
 
 @MainActor
-final class SelectionController: NSObject {
+final class SelectionController: NSObject, ObservableObject {
     static let shared = SelectionController()
 
     var onPicked: ((SelectionResult) -> Void)?
@@ -43,7 +44,8 @@ final class SelectionController: NSObject {
     private var previousApp: NSRunningApplication?
     private var frozenImages: [CGDirectDisplayID: CGImage] = [:]
 
-    var isActive: Bool { !windows.isEmpty }
+    /// 覆盖层是否正在展示；供录制模式提示等外围层订阅。
+    @Published private(set) var isActive = false
 
     func begin(_ intent: SelectionIntent, purpose: SelectionPurpose = .record,
                autoSelectHoveredDisplay: Bool = false,
@@ -58,6 +60,7 @@ final class SelectionController: NSObject {
             return
         }
         previousApp = NSWorkspace.shared.frontmostApplication
+        isActive = true
         NSApp.activate(ignoringOtherApps: true)
         for screen in NSScreen.screens {
             let window = SelectionOverlayWindow(screen: screen, controller: self)
@@ -96,6 +99,7 @@ final class SelectionController: NSObject {
         }
         let closingWindows = windows
         windows.removeAll()
+        isActive = false
         hoveredDisplayID = 0
         if result == nil, animated, !Motion.reduceMotion {
             // 取消框选时温和淡出；确认选择则立刻撤出，绝不挡住紧接着的截图取帧

@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: RecordingController?
     private var statusItem: StatusItemController?
     private var hud: RecordingHUDController?
+    private var modeHint: RecordingModeHintController?
     private var fpsOverlay: FPSOverlay?
     private var cancellables = Set<AnyCancellable>()
     private let screenshotMCP = ScreenshotMCPListener()
@@ -29,6 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItem = statusItem
         // 录制悬浮控制条（自己订阅 controller 状态，此处仅保留引用）
         self.hud = RecordingHUDController(controller: controller)
+        // 尚未选定录制模式时在屏幕顶部提示「选择录制模式开始录制」
+        self.modeHint = RecordingModeHintController(controller: controller)
         self.fpsOverlay = FPSOverlay(controller: controller)
         // 摄像头画中画：绑定录制状态
         CameraPiP.shared.attach(controller: controller)
