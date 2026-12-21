@@ -33,10 +33,16 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     var mosaicStrength: CGFloat = 4
     var lineWidth: CGFloat = 4
     var shapeFilled: Bool = false
+    var arrowStyle: ArrowStyle = .arrow
     var textFontSize: CGFloat = 28
     /// 字号滑块的撤销合并窗口：一次拖动只记一条撤销
     var lastTextSizeEdit: Date = .distantPast
+    /// 序号圆牌直径（源图像素）。滑杆连续调节，旧标注按 36 兜底。
+    var numberSize: CGFloat = 40
+    var lastNumberSizeEdit: Date = .distantPast
     var measurementScale: CGFloat = 1
+    /// 源图像素 / 屏幕逻辑点的比例，用于把裁剪结果折算成逻辑尺寸（OCR 展示策略等）。
+    var pointScale: CGFloat = 1
     var allowCrop = true
     var allowsImageNavigation = true
     // In-place captures keep the frozen desktop and its coordinates intact when cropping.
@@ -52,6 +58,10 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
             if oldValue?.width != baseImage?.width || oldValue?.height != baseImage?.height {
                 zoom = 1
                 panOffset = .zero
+            }
+            measureSampler = nil
+            if isMeasuring, let baseImage {
+                measureSampler = PixelSampler(cgImage: baseImage)
             }
             needsDisplay = true
         }
@@ -101,6 +111,11 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     var measureEnd: CGPoint?
     enum MeasureDrag { case start, end }
     var measureDrag: MeasureDrag?
+    var measureHoverPoint: CGPoint?
+    var measureCaliper: PixelCaliperResult?
+    var measureSampler: PixelSampler?
+    var measurePressPoint: CGPoint?
+    var measurePressMoved = false
     var hasMeasurement: Bool { measureStart != nil }
     var hoverColor: NSColor?
     var hoverPoint: CGPoint?
@@ -144,6 +159,27 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
 
     static let textFontSizes: [CGFloat] = [12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72,
                                             84, 96, 112]
+
+    static let textFontSizePresets: [CGFloat] = [20, 36, 64]
+    static let numberSizePresets: [CGFloat] = [28, 48, 76]
+    static let numberSizeRange: ClosedRange<CGFloat> = 20...140
+
+    var currentNumberSize: CGFloat {
+        let raw: CGFloat
+        if let selected = selectedAnnotation, selected.tool == .number {
+            raw = selected.numberSize ?? 36
+        } else {
+            raw = numberSize
+        }
+        return min(Self.numberSizeRange.upperBound, max(Self.numberSizeRange.lowerBound, raw))
+    }
+
+    var currentArrowStyle: ArrowStyle {
+        if let selected = selectedAnnotation, selected.tool == .arrow {
+            return selected.arrowStyle
+        }
+        return arrowStyle
+    }
 
     /// 当前应显示的马赛克程度：选中的马赛克优先，否则用工具默认值
     var currentMosaicStrength: CGFloat {
@@ -242,6 +278,11 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         isMeasuring = true
         measureStart = nil
         measureEnd = nil
+        measureHoverPoint = nil
+        measureCaliper = nil
+        measurePressPoint = nil
+        measurePressMoved = false
+        measureSampler = baseImage.flatMap { PixelSampler(cgImage: $0) }
         window?.acceptsMouseMovedEvents = true
         window?.invalidateCursorRects(for: self)
         window?.makeFirstResponder(self)
@@ -255,14 +296,25 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
     }
 
     func endMeasure() {
-        guard isMeasuring || measureStart != nil else { return }
+        guard isMeasuring || measureStart != nil || measureCaliper != nil else { return }
         isMeasuring = false
         measureStart = nil
         measureEnd = nil
         measureDrag = nil
+        measureHoverPoint = nil
+        measureCaliper = nil
+        measurePressPoint = nil
+        measurePressMoved = false
+        measureSampler = nil
         window?.acceptsMouseMovedEvents = false
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
+    }
+
+    /// 当前物理像素与 CSS 逻辑像素的换算比例（Retina 下 2x 截图时 CSS 值减半）。
+    var measurementCSSScale: CGFloat {
+        if pointScale > 1.01 { return pointScale }
+        return max(measurementScale, 1)
     }
 
     /// 读取底图某点的像素颜色（图片坐标）
@@ -498,6 +550,25 @@ final class AnnotationCanvas: NSView, NSTextFieldDelegate {
         pushUndo()
         annotations.removeAll()
         cropRect = nil
+        needsDisplay = true
+        onChange?()
+    }
+
+    /// 批量添加马赛克标注（自动脱敏用），整体记成一条撤销记录。
+    func addMosaicRedactions(_ rects: [CGRect], strength: CGFloat = 6) {
+        let valid = rects.filter { !$0.isNull && $0.width >= 2 && $0.height >= 2 }
+        guard !valid.isEmpty else { return }
+        pushUndo()
+        selectedIndex = nil
+        for rect in valid {
+            var annotation = Annotation(tool: .mosaic,
+                                        points: [CGPoint(x: rect.minX, y: rect.minY),
+                                                 CGPoint(x: rect.maxX, y: rect.maxY)],
+                                        color: .black)
+            annotation.mosaicStyle = .pixelate
+            annotation.mosaicStrength = strength
+            annotations.append(annotation)
+        }
         needsDisplay = true
         onChange?()
     }

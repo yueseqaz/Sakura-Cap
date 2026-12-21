@@ -1,5 +1,5 @@
 // [INPUT]: 依赖原地截图视图、共用命令与共享选色浮层。
-// [OUTPUT]: 提供原地截图控制器与浮动工具栏。
+// [OUTPUT]: 提供原地截图控制器、浮动工具栏与单键快捷操作转发。
 // [POS]: Screenshot 的冻结画面标注入口，协调多屏和识别会话。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
@@ -39,9 +39,13 @@ final class InlineScreenshotController: NSObject {
     private var fontSizeSlider: NSSlider?
     private var fontSizeValue: NSTextField?
     private var fontSizeLabel: NSTextField?
+    private var sizePresetPicker: NSSegmentedControl?
+    private var arrowStyleLabel: NSTextField?
+    private var arrowStylePicker: NSSegmentedControl?
     private var widthLabel: NSTextField?
     private var mosaicSlider: NSSlider?
     private var mosaicPicker: NSSegmentedControl?
+    private var redactButton: NSButton?
     private var colorProperties: NSStackView?
     private var mosaicProperties: NSStackView?
     private var shapeFillPicker: NSSegmentedControl?
@@ -117,6 +121,7 @@ final class InlineScreenshotController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
         for (screen, image) in snapshots {
             let view = InlineScreenshotView(frame: CGRect(origin: .zero, size: screen.frame.size), image: image)
+            view.canvas.pointScale = CGFloat(image.width) / max(screen.frame.width, 1)
             let window = InlineScreenshotWindow(contentRect: screen.frame, styleMask: .borderless,
                                                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -125,11 +130,13 @@ final class InlineScreenshotController: NSObject {
             window.hasShadow = false
             window.level = WindowPresentation.Levels.captureOverlay
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            window.acceptsMouseMovedEvents = true
             window.contentView = view
             view.onSelectionChanged = { [weak self, weak view] in
                 guard let self, let view else { return }
                 self.activate(view)
             }
+            view.onCancel = { [weak self] in self?.confirmCancelIfEdited() }
             view.canvas.onChange = { [weak self, weak view] in
                 view?.refreshSelection()
                 self?.refreshControls()
@@ -177,6 +184,30 @@ final class InlineScreenshotController: NSObject {
                 self.refreshControls()
             } else if event.window?.firstResponder is NSTextView {
                 canvas?.finishTextEditing()
+            } else if let view = activeView, let canvas {
+                // Esc 逐层退回（对齐 MSnip）：选中标注 → 当前工具 → 选区 → 退出
+                if !view.adjustingSelection {
+                    if canvas.selectedAnnotation != nil {
+                        canvas.selectedIndex = nil
+                        canvas.needsDisplay = true
+                        self.refreshControls()
+                    } else if canvas.tool != .select {
+                        canvas.tool = .select
+                        view.adjustingSelection = true
+                        view.window?.makeFirstResponder(view)
+                        self.refreshControls()
+                    } else if view.selection != nil {
+                        view.setSelection(nil)
+                        self.refreshControls()
+                    } else {
+                        self.confirmCancelIfEdited()
+                    }
+                } else if view.selection != nil {
+                    view.setSelection(nil)
+                    self.refreshControls()
+                } else {
+                    self.confirmCancelIfEdited()
+                }
             } else { self.confirmCancelIfEdited() }
             return nil
         }
@@ -196,6 +227,28 @@ final class InlineScreenshotController: NSObject {
             default: break
             }
         }
+        if let view = activeView, view.adjustingSelection,
+           !(event.window?.firstResponder is NSTextView),
+           canvas?.recognitionAction == nil, canvas?.isPickingColor != true,
+           canvas?.isMeasuring != true, !view.isDraggingSelection,
+           view.handleSelectionKey(event) {
+            self.refreshControls()
+            return nil
+        }
+        if let view = activeView, canvas?.recognitionAction == nil,
+           !view.isDraggingSelection,
+           handleCanvasShortcutKey(event, in: view) {
+            self.refreshControls()
+            return nil
+        }
+        if let view = activeView, !view.adjustingSelection,
+           !(event.window?.firstResponder is NSTextView),
+           canvas?.recognitionAction == nil, canvas?.isPickingColor != true,
+           canvas?.isMeasuring != true,
+           handleCanvasArrowKey(event, in: view) {
+            self.refreshControls()
+            return nil
+        }
         if event.keyCode == 48 {
             self.hiddenControls.toggle()
             self.refreshControls()
@@ -206,9 +259,142 @@ final class InlineScreenshotController: NSObject {
             }
             return nil
         }
-        if event.keyCode == 36 || event.keyCode == 76 { self.actions?.saveTapped(); return nil }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            if activeView?.selection != nil {
+                if event.modifierFlags.contains(.shift) { self.actions?.saveTapped() }
+                else { self.actions?.copyTapped() }
+            }
+            return nil
+        }
         if event.keyCode == 51 || event.keyCode == 117 { canvas?.deleteSelected(); return nil }
         return event
+    }
+
+    /// MSnip 风格单键快捷操作：输出（C/S/P/T/Y/Q/H）、工具切换（R/A/D/W/N/M）与标注大小（[ ] - =）。
+    private func handleCanvasShortcutKey(_ event: NSEvent, in view: InlineScreenshotView) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard !modifiers.contains(.command), !modifiers.contains(.option), !modifiers.contains(.control),
+              let key = screenshotShortcutKey(for: event), key.count == 1 else { return false }
+        let shift = modifiers.contains(.shift)
+        let canvas = view.canvas
+        let adjusting = view.adjustingSelection
+        let hasSelection = view.selection != nil
+        let busyTransient = canvas.isPickingColor || canvas.isMeasuring || canvas.hasMeasurement
+
+        if key == "h" {
+            view.showShortcutTips.toggle()
+            return true
+        }
+        if key == "q" {
+            confirmCancelIfEdited()
+            return true
+        }
+        if adjusting, ["u", "f", "e"].contains(key) { return false }
+        if ["i", "o", "z"].contains(key) {
+            guard !busyTransient else { return true }
+            if adjusting {
+                if !view.acceptHoverSelection() { return true }
+            }
+            guard view.selection != nil else { return true }
+            useCanvas()
+            switch key {
+            case "i": actions?.eyedropperTapped()
+            case "z": actions?.measureTapped()
+            default: canvas.tool = canvas.tool == .magnifier ? .select : .magnifier
+            }
+            return true
+        }
+        if ["r", "a", "d", "w", "n", "m"].contains(key) {
+            guard !busyTransient else { return true }
+            if adjusting {
+                if !view.acceptHoverSelection() { return true }
+            }
+            guard view.selection != nil else { return true }
+            useCanvas()
+            switch key {
+            case "r": canvas.tool = shift ? .ellipse : .rectangle
+            case "a": canvas.tool = .arrow
+            case "d": canvas.tool = .pen
+            case "w": canvas.tool = .text
+            case "n": canvas.tool = .number
+            case "m":
+                canvas.tool = .mosaic
+                canvas.applyMosaicStyle(shift ? .blur : .pixelate)
+            default: break
+            }
+            return true
+        }
+        if key == "[" || key == "-" || key == "]" || key == "=" || key == "+" {
+            guard hasSelection, !busyTransient else { return true }
+            let increase = key == "]" || key == "=" || key == "+"
+            let delta: CGFloat = increase ? (shift ? 3 : 1) : (shift ? -3 : -1)
+            adjustAnnotationSize(by: delta, in: view)
+            return true
+        }
+        switch key {
+        case "c":
+            if hasSelection { actions?.copyTapped() }
+            return true
+        case "s":
+            if hasSelection { actions?.saveTapped() }
+            return true
+        case "p":
+            if hasSelection { actions?.pinTapped() }
+            return true
+        case "t":
+            if hasSelection {
+                useCanvas()
+                useCurrentSelection(.ocr)
+            }
+            return true
+        case "y":
+            if hasSelection {
+                useCanvas()
+                useCurrentSelection(.translate)
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func adjustAnnotationSize(by delta: CGFloat, in view: InlineScreenshotView) {
+        let canvas = view.canvas
+        let tool = canvas.selectedAnnotation?.tool ?? canvas.tool
+        switch tool {
+        case .text:
+            canvas.applyTextFontSize(canvas.currentTextFontSize + delta * 2)
+        case .number:
+            canvas.applyNumberSize(canvas.currentNumberSize + delta * 4)
+        case .mosaic:
+            canvas.applyMosaicStrength(canvas.currentMosaicStrength + delta)
+        default:
+            let current = canvas.selectedAnnotation?.lineWidth ?? canvas.lineWidth
+            canvas.applyLineWidth(min(20, max(1, current + delta)))
+        }
+    }
+
+    /// 标注模式下方向键：移动选中标注（Shift 5px）；未选中时 ↑/→ 调大、↓/← 调小当前工具/标注。
+    private func handleCanvasArrowKey(_ event: NSEvent, in view: InlineScreenshotView) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard !modifiers.contains(.command), !modifiers.contains(.option), !modifiers.contains(.control) else { return false }
+        let (dx, dy): (CGFloat, CGFloat)
+        switch event.keyCode {
+        case 123: (dx, dy) = (-1, 0)
+        case 124: (dx, dy) = (1, 0)
+        case 125: (dx, dy) = (0, 1)
+        case 126: (dx, dy) = (0, -1)
+        default: return false
+        }
+        let step: CGFloat = modifiers.contains(.shift) ? 5 : 1
+        if view.canvas.selectedAnnotation != nil {
+            return view.canvas.nudgeSelectedAnnotation(dx: dx, dy: dy, step: step)
+        }
+        guard view.selection != nil, view.canvas.tool != .select else { return false }
+        let growing = dy < 0 || dx > 0
+        let delta: CGFloat = growing ? (modifiers.contains(.shift) ? 3 : 1) : (modifiers.contains(.shift) ? -3 : -1)
+        adjustAnnotationSize(by: delta, in: view)
+        return true
     }
 
     private func activate(_ view: InlineScreenshotView) {
@@ -300,7 +486,7 @@ final class InlineScreenshotController: NSObject {
         magnifierButton = magnifier
         let eyedropper = button(.pipette, "吸管：点击图片取色并复制 HEX", #selector(eyedropper))
         eyedropperButton = eyedropper
-        let measure = button(.ruler, "测量：点击两个点量距离（像素）", #selector(measure))
+        let measure = button(.ruler, "测量：移动测元素宽高，点击两点测间距", #selector(measure))
         measureButton = measure
         let copy = NSButton(title: L("拷贝"), target: self, action: #selector(copyTapped))
         let save = NSButton(title: L("保存"), target: self, action: #selector(save))
@@ -309,8 +495,8 @@ final class InlineScreenshotController: NSObject {
             SettingsAppearance.styleToolbarButton(button)
         }
         save.contentTintColor = .controlAccentColor
-        copy.toolTip = L("拷贝") + " (⌘C)"
-        save.toolTip = L("保存") + " (↩ / ⌘S)"
+        copy.toolTip = L("拷贝") + " (C / ↩)"
+        save.toolTip = L("保存") + " (S / ⇧↩)"
         copyButton = copy
         saveButton = save
         let cancelBtn = button(.x, "删除截图", #selector(cancel))
@@ -366,10 +552,22 @@ final class InlineScreenshotController: NSObject {
         fontSizeLabel = fontLabel
         fontSizeSlider = fontSlider
         fontSizeValue = fontNumber
+        let sizePreset = NSSegmentedControl(labels: [L("小号"), L("中号"), L("大号")],
+                                            trackingMode: .selectOne, target: self, action: #selector(sizePresetChanged(_:)))
+        for index in 0..<sizePreset.segmentCount { sizePreset.setWidth(40, forSegment: index) }
+        sizePreset.selectedSegment = -1
+        sizePreset.setAccessibilityLabel(L("字号预设"))
+        sizePresetPicker = sizePreset
+        let arrowLabel = NSTextField(labelWithString: L("样式"))
+        let arrowPicker = NSSegmentedControl(labels: ArrowStyle.allCases.map(\.label), trackingMode: .selectOne,
+                                             target: self, action: #selector(arrowStyleChanged(_:)))
+        arrowPicker.selectedSegment = 0
+        arrowStyleLabel = arrowLabel
+        arrowStylePicker = arrowPicker
         let widthTitle = NSTextField(labelWithString: L("粗细"))
         widthLabel = widthTitle
-        colorProperties = row([color, separator(), fontLabel, fontSlider, fontNumber,
-                               separator(), widthTitle, width])
+        colorProperties = row([color, separator(), fontLabel, sizePreset, fontSlider, fontNumber,
+                               separator(), arrowLabel, arrowPicker, widthTitle, width])
         let shapeFill = NSSegmentedControl()
         shapeFill.segmentCount = 2
         shapeFill.trackingMode = .selectOne
@@ -389,10 +587,20 @@ final class InlineScreenshotController: NSObject {
         strength.widthAnchor.constraint(equalToConstant: 90).isActive = true
         strength.setAccessibilityLabel(L("马赛克程度"))
         mosaicSlider = strength
-        mosaicProperties = row([styles, separator(), NSTextField(labelWithString: L("程度")), strength])
+        let redact = NSButton(title: L("脱敏"), target: self, action: #selector(redactTapped))
+        redact.image = LucideIcon.shieldCheck.image(size: 13, accessibilityDescription: L("脱敏"))
+        redact.imagePosition = .imageLeading
+        redact.bezelStyle = .rounded
+        redact.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        SettingsAppearance.styleToolbarButton(redact)
+        redact.toolTip = L("一键脱敏敏感信息（邮箱、手机号、银行卡、API Key）")
+        redact.setAccessibilityLabel(L("脱敏"))
+        redactButton = redact
+        mosaicProperties = row([styles, separator(), NSTextField(labelWithString: L("程度")), strength,
+                                separator(), redact])
         // Keep the mosaic segment first in the hierarchy for existing UI
         // automation; shape controls are contextual and follow it.
-        let propertyStack = row([colorProperties!, mosaicProperties!, shapeProperties!])
+        let propertyStack = row([mosaicProperties!, colorProperties!, shapeProperties!])
         properties = panel(propertyStack, identifier: "inline.properties")
     }
 
@@ -501,6 +709,8 @@ final class InlineScreenshotController: NSObject {
         let propertyTool = canvas?.selectedAnnotation?.tool ?? canvas?.tool ?? .select
         let mosaic = propertyTool == .mosaic
         let text = propertyTool == .text
+        let number = propertyTool == .number
+        let arrow = propertyTool == .arrow
         let shape = propertyTool == .rectangle || propertyTool == .ellipse
         colorProperties?.isHidden = mosaic
         shapeProperties?.isHidden = !shape
@@ -509,20 +719,39 @@ final class InlineScreenshotController: NSObject {
             shapeFillPicker?.selectedSegment = (canvas?.selectedAnnotation?.isFilled ?? canvas?.shapeFilled ?? false) ? 1 : 0
         }
         mosaicProperties?.isHidden = !mosaic
-        fontSizeLabel?.isHidden = !text
-        fontSizeSlider?.isHidden = !text
-        fontSizeValue?.isHidden = !text
+        redactButton?.isEnabled = !(actions?.isRedactBusy ?? false)
+        let showSize = text || number
+        fontSizeLabel?.stringValue = number ? L("大小") : L("字号")
+        fontSizeLabel?.isHidden = !showSize
+        sizePresetPicker?.isHidden = !showSize
+        fontSizeSlider?.isHidden = !showSize
+        fontSizeValue?.isHidden = !showSize
+        arrowStyleLabel?.isHidden = !arrow
+        arrowStylePicker?.isHidden = !arrow
+        if let slider = fontSizeSlider {
+            let range = number ? AnnotationCanvas.numberSizeRange : 12...112
+            slider.minValue = Double(range.lowerBound)
+            slider.maxValue = Double(range.upperBound)
+        }
         let filledShape = shape && (canvas?.selectedAnnotation?.isFilled ?? canvas?.shapeFilled ?? false)
-        widthSlider?.isHidden = text || filledShape
-        widthLabel?.isHidden = text || filledShape
+        widthSlider?.isHidden = text || number || filledShape
+        widthLabel?.isHidden = text || number || filledShape
         widthSlider?.doubleValue = Double(canvas?.selectedAnnotation?.lineWidth ?? canvas?.lineWidth ?? 4)
-        let fontSize = canvas?.currentTextFontSize ?? 28
-        fontSizeSlider?.doubleValue = fontSize.rounded()
-        fontSizeValue?.stringValue = "\(Int(fontSize.rounded()))"
+        let fontSize = number ? (canvas?.currentNumberSize ?? 40) : (canvas?.currentTextFontSize ?? 28)
+        if showSize {
+            fontSizeSlider?.doubleValue = fontSize.rounded()
+            fontSizeValue?.stringValue = "\(Int(fontSize.rounded()))"
+            let presets = number ? AnnotationCanvas.numberSizePresets : AnnotationCanvas.textFontSizePresets
+            sizePresetPicker?.selectedSegment = presets.indices.first { abs(presets[$0] - fontSize) < 0.5 } ?? -1
+        }
+        if arrow {
+            arrowStylePicker?.selectedSegment = canvas?.currentArrowStyle.rawValue ?? 0
+        }
         colorPicker?.selectedColor = canvas?.selectedAnnotation?.color ?? canvas?.color ?? .systemRed
         mosaicSlider?.doubleValue = Double(canvas?.currentMosaicStrength ?? 4)
         mosaicPicker?.selectedSegment = canvas?.selectedAnnotation?.mosaicStyle.rawValue ?? canvas?.mosaicStyle.rawValue ?? 0
-        let busy = [actions?.isOCRBusy, actions?.isBarcodeBusy, actions?.isTranslationBusy, false, actions?.isUploadBusy]
+        let busy = [actions?.isOCRBusy, actions?.isBarcodeBusy, actions?.isTranslationBusy,
+                    false, actions?.isUploadBusy]
         let activeRecognition = canvas?.recognitionAction
         for (index, button) in quickButtons.enumerated() {
             button.isEnabled = selected && busy[index] != true
@@ -621,7 +850,36 @@ final class InlineScreenshotController: NSObject {
         // 连续字号，不吸附档位（同独立编辑器参数条）
         let value = CGFloat(sender.doubleValue.rounded())
         fontSizeValue?.stringValue = "\(Int(value))"
-        activeView?.canvas.applyTextFontSize(value)
+        guard let canvas = activeView?.canvas else { return }
+        let number = (canvas.selectedAnnotation?.tool ?? canvas.tool) == .number
+        if number {
+            canvas.applyNumberSize(value)
+            let presets = AnnotationCanvas.numberSizePresets
+            sizePresetPicker?.selectedSegment = presets.indices.first { abs(presets[$0] - value) < 0.5 } ?? -1
+        } else {
+            canvas.applyTextFontSize(value)
+            let presets = AnnotationCanvas.textFontSizePresets
+            sizePresetPicker?.selectedSegment = presets.indices.first { abs(presets[$0] - value) < 0.5 } ?? -1
+        }
+    }
+    @objc private func sizePresetChanged(_ sender: NSSegmentedControl) {
+        guard let canvas = activeView?.canvas else { return }
+        let number = (canvas.selectedAnnotation?.tool ?? canvas.tool) == .number
+        let presets = number ? AnnotationCanvas.numberSizePresets : AnnotationCanvas.textFontSizePresets
+        guard presets.indices.contains(sender.selectedSegment) else { return }
+        let value = presets[sender.selectedSegment]
+        fontSizeSlider?.doubleValue = value
+        fontSizeValue?.stringValue = "\(Int(value.rounded()))"
+        if number { canvas.applyNumberSize(value) } else { canvas.applyTextFontSize(value) }
+    }
+    @objc private func arrowStyleChanged(_ sender: NSSegmentedControl) {
+        guard let style = ArrowStyle(rawValue: sender.selectedSegment) else { return }
+        activeView?.canvas.applyArrowStyle(style)
+    }
+    @objc private func redactTapped() {
+        useCanvas()
+        actions?.redactTapped()
+        refreshControls()
     }
     @objc private func mosaicChanged(_ sender: NSSlider) { activeView?.canvas.applyMosaicStrength(CGFloat(sender.doubleValue)) }
     @objc private func mosaicStyleChanged(_ sender: NSSegmentedControl) {

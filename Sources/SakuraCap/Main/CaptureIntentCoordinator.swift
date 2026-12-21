@@ -23,9 +23,84 @@ final class CaptureIntentCoordinator {
         SelectionController.shared.onCancelled = { _ in }
     }
 
+    /// 独立窗口截图选区：C 复制 / S 保存 / P 贴图 / T 识字 / Y 翻译，直接执行而不打开编辑器。
+    private func handlePickedScreenshotShortcut(_ action: ScreenshotShortcutAction, result: SelectionResult) {
+        switch action {
+        case .ocr:
+            SelectionController.shared.clearFrozenImages()
+            switch result {
+            case .display(let id): ScreenshotController.shared.ocrDisplay(id)
+            case .region(let region): ScreenshotController.shared.ocrRegion(region)
+            }
+            return
+        case .translate:
+            SelectionController.shared.clearFrozenImages()
+            if case .region(let region) = result {
+                ScreenshotController.shared.translateRegion(region)
+            } else {
+                Toast.show(title: L("请框选要翻译的区域"), detail: nil)
+            }
+            return
+        default:
+            break
+        }
+        Task { @MainActor in
+            var image: CGImage?
+            switch result {
+            case .display(let id):
+                if let frozen = SelectionController.shared.takeFrozenImage(for: id) {
+                    image = frozen
+                } else if #available(macOS 14.0, *) {
+                    image = try? await ScreenshotController.shared.captureImage(displayID: id, region: nil)
+                }
+            case .region(let region):
+                if let frozen = SelectionController.shared.takeFrozenImage(for: region.displayID),
+                   let cropped = ScreenshotController.shared.croppedFrozenImage(
+                       frozen, displayID: region.displayID, region: region
+                   ) {
+                    image = cropped
+                } else if #available(macOS 14.0, *) {
+                    image = try? await ScreenshotController.shared.captureImage(displayID: region.displayID, region: region)
+                }
+            }
+            SelectionController.shared.clearFrozenImages()
+            guard let image else {
+                Toast.show(title: L("截图失败"), detail: nil)
+                return
+            }
+            switch action {
+            case .copy:
+                let nsImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+                NSPasteboard.general.clearContents()
+                guard NSPasteboard.general.writeObjects([nsImage]) else { return }
+                Toast.showSuccess(title: L("已复制到剪贴板"), detail: "\(image.width) × \(image.height)")
+            case .save:
+                guard let dir = OutputDirectoryPicker.ensureDirectory(),
+                      let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+                do {
+                    let url = try FileName.write(data, to: dir.appendingPathComponent(FileName.make(ext: "png")))
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    CompletionNotifier.shared.postSavedImage(url: url)
+                    Toast.showSuccess(title: L("已保存图片"), detail: url.lastPathComponent)
+                } catch {
+                    Toast.showError(title: L("保存失败"), detail: error.localizedDescription)
+                }
+            case .pin:
+                PinnedImageController.shared.pin(image)
+            case .edit, .ocr, .translate:
+                break
+            }
+        }
+    }
+
     private func handlePicked(_ result: SelectionResult) {
-        // 截图用途：不进入录制流程
+        // 截图用途：不进入录制流程；独立窗口模式支持 C/S/P/T/Y 单键快捷动作
         if SelectionController.shared.currentPurpose == .screenshot {
+            let shortcut = SelectionController.shared.screenshotShortcutAction
+            if shortcut != .edit {
+                handlePickedScreenshotShortcut(shortcut, result: result)
+                return
+            }
             switch result {
             case .display(let id):
                 if let frozen = SelectionController.shared.takeFrozenImage(for: id) {
@@ -105,6 +180,19 @@ final class CaptureIntentCoordinator {
                 case .failed(let error): Toast.show(title: L("识别失败"), detail: error.localizedDescription)
                 }
             }
+            return
+        }
+        // 选区录制 GIF：只接受区域，写入目标后切到 GIF 格式并待开始
+        if SelectionController.shared.currentPurpose == .recordGIF {
+            guard let controller else { return }
+            guard case .region(let region) = result else { return }
+            let settings = AppSettings.shared
+            settings.captureMode = .region
+            settings.updateRegion(region)
+            RegionFrameOverlay.shared.show(region: region)
+            controller.setSessionTarget(.region(region))
+            controller.setSessionFormat(.gif)
+            controller.arm()
             return
         }
         // 默认（录制选区）：把选择结果写进设置并进入待开始状态

@@ -4,6 +4,15 @@ import AVFoundation
 
 // MARK: - 录制配置模型
 
+/// 录制输出格式：常规视频或直接保存为 GIF 动图。
+enum RecordingOutputFormat: String, Equatable {
+    case video
+    case gif
+
+    var fileExtension: String { self == .gif ? "gif" : "mp4" }
+    var label: String { self == .gif ? L("GIF 动图") : L("MP4 视频") }
+}
+
 enum CaptureMode: String, CaseIterable, Identifiable {
     case display
     case region

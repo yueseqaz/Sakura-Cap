@@ -18,6 +18,9 @@ struct StreamSpec {
     let displayName: String
     /// 画面在全局屏幕坐标（点，左上原点）中的范围；点击位置 → 画面归一化坐标用
     let captureBounds: CGRect
+    var recordingFormat: RecordingOutputFormat = .video
+    /// GIF 模式下 writer 先写入的隐藏 MP4，完成后转换为 GIF 并删除。
+    var temporaryCaptureURL: URL? = nil
 }
 
 /// 单路 SCStream 会话：帧回调 → FileWriter 直通写入。
@@ -48,14 +51,15 @@ final class StreamSession: NSObject, SCStreamOutput {
         self.spec = spec
         self.frameQueue = DispatchQueue(label: "com.sakura.sakuracap.frames", qos: .userInitiated)
         // 音轨必须在 writer.startWriting() 前确定并全部添加（懒建轨道会闪退）
+        let usesGIF = spec.recordingFormat == .gif
         var audioTracks: [AudioTrackSetup] = []
-        if systemAudio {
+        if systemAudio, !usesGIF {
             audioTracks.append(AudioTrackSetup(kind: .system, sampleRate: 48000, channels: 2))
         }
-        if let micAudio {
+        if let micAudio, !usesGIF {
             audioTracks.append(AudioTrackSetup(kind: .microphone, sampleRate: micAudio.sampleRate, channels: micAudio.channels))
         }
-        self.writer = try FileWriter(fileURL: spec.fileURL,
+        self.writer = try FileWriter(fileURL: spec.temporaryCaptureURL ?? spec.fileURL,
                                      pixelWidth: spec.pixelWidth,
                                      pixelHeight: spec.pixelHeight,
                                      codec: codec,
@@ -66,7 +70,7 @@ final class StreamSession: NSObject, SCStreamOutput {
         self.stream = SCStream(filter: spec.filter, configuration: spec.config, delegate: nil)
         super.init()
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
-        if spec.capturesSystemAudio {
+        if spec.capturesSystemAudio, !usesGIF {
             try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: frameQueue)
         }
     }

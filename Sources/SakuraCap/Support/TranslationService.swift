@@ -27,12 +27,13 @@ enum TranslateProvider: String, CaseIterable, Identifiable {
 
 /// 翻译语言（auto 仅用于原文）
 enum TranslateLanguage: String, CaseIterable, Identifiable {
-    case auto, zhHans, zhHant, en, ja, ko, fr, de, es, ru
+    case auto, mutual, zhHans, zhHant, en, ja, ko, fr, de, es, ru
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .auto: return L("自动检测")
+        case .mutual: return L("中英互译")
         case .zhHans: return L("简体中文")
         case .zhHant: return L("繁體中文")
         case .en: return "English"
@@ -49,6 +50,7 @@ enum TranslateLanguage: String, CaseIterable, Identifiable {
     var promptName: String {
         switch self {
         case .auto: return "the source language (auto-detect it)"
+        case .mutual: return "Simplified Chinese ↔ English (auto mutual)"
         case .zhHans: return "Simplified Chinese"
         case .zhHant: return "Traditional Chinese"
         case .en: return "English"
@@ -150,9 +152,11 @@ enum TranslationService {
         let endpoint = base.hasSuffix(suffix) ? base : trimmedBase + suffix
         guard let url = URL(string: endpoint) else { throw TranslationError.invalidURL }
 
+        let direction = config.target == .mutual
+            ? "Auto-detect the source language and translate mutually between Simplified Chinese and English: if the text is Simplified Chinese (or predominantly Chinese), translate it into English; otherwise translate it into Simplified Chinese."
+            : "Translate the user's text from \(config.source.promptName) into \(config.target.promptName)."
         let system = """
-        You are a professional translation engine. Translate the user's text from \(config.source.promptName) \
-        into \(config.target.promptName). Style: \(config.style.promptHint) \
+        You are a professional translation engine. \(direction) Style: \(config.style.promptHint) \
         Preserve the original line breaks and formatting. \
         Output only the translation, without any explanation, notes, or surrounding quotes.
         """

@@ -116,11 +116,11 @@ final class ScreenshotController {
         guard #available(macOS 14.0, *) else { showError(ScreenshotError.unsupported); return }
         do {
             let image = try await captureImage(displayID: displayID, region: region)
-            switch await OCR.recognize(image) {
-            case .text(let text):
+            switch await OCR.recognizeLines(image) {
+            case .lines(let lines):
+                guard !lines.isEmpty else { showMessage(L("未识别到文字")); return }
+                let text = OCRTextFormatter.format(lines: lines, mode: AppSettings.shared.ocrLayout)
                 TranslationPresenter.shared.present(original: text, autoTranslate: true)
-            case .empty:
-                showMessage(L("未识别到文字"))
             case .failed(let error):
                 showOCRFailureAlert(error)
             }
@@ -157,18 +157,29 @@ final class ScreenshotController {
         guard #available(macOS 14.0, *) else { showError(ScreenshotError.unsupported); return }
         do {
             let image = try await captureImage(displayID: displayID, region: region)
-            switch await OCR.recognize(image) {
-            case .empty:
-                showMessage(L("未识别到文字"))
-            case .failed(let error):
-                showOCRFailureAlert(error)
-            case .text(let text):
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                CompletionNotifier.shared.postCopiedText(count: text.count)
-                let preview = text.count > 15 ? String(text.prefix(15)) + "…" : text
-                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: preview)
+            let screen = NSScreen.screens.first { $0.displayID == displayID }
+            let scaleX: CGFloat
+            let scaleY: CGFloat
+            if let region, region.sckRect.width > 0, region.sckRect.height > 0 {
+                scaleX = max(CGFloat(region.pixelWidth) / region.sckRect.width, 1)
+                scaleY = max(CGFloat(region.pixelHeight) / region.sckRect.height, 1)
+            } else if let screen, screen.frame.width > 0, screen.frame.height > 0 {
+                scaleX = max(CGFloat(image.width) / screen.frame.width, 1)
+                scaleY = max(CGFloat(image.height) / screen.frame.height, 1)
+            } else {
+                scaleX = 1
+                scaleY = 1
             }
+            let logicalSize = CGSize(width: CGFloat(image.width) / scaleX,
+                                     height: CGFloat(image.height) / scaleY)
+            OCRResultPresenter.shared.recognizeAndPresent(
+                image: image,
+                logicalSize: logicalSize,
+                screenSize: screen?.frame.size,
+                notifyCopy: true,
+                onEmpty: { [weak self] in self?.showMessage(L("未识别到文字")) },
+                onFailure: { error in showOCRFailureAlert(error) }
+            )
         } catch {
             showError(error)
         }
@@ -178,25 +189,30 @@ final class ScreenshotController {
         guard #available(macOS 14.0, *) else { showError(ScreenshotError.unsupported); return }
         do {
             let image = try await captureImage(displayID: displayID, region: region)
-            let codes = await Barcode.detect(image)
+            let codes = await Barcode.detectDetailed(image)
             guard !codes.isEmpty else {
                 showMessage(L("未识别到二维码 / 条形码"))
                 return
             }
-            let text = codes.joined(separator: "\n")
+            let payloads = codes.map(\.payload)
+            let text = payloads.joined(separator: "\n")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             CompletionNotifier.shared.postCopiedText(count: text.count)
 
             // 单个 http(s) 链接时，toast 末尾给一个「打开」按钮
-            let link = codes.compactMap { Self.webURL(from: $0) }.first
+            let link = payloads.compactMap { Barcode.webURL(from: $0) }.first
             Log.app.notice("二维码识别: count=\(codes.count, privacy: .public) link=\(link?.absoluteString ?? "nil", privacy: .public)")
             if let link {
-                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: codes[0], actionTitle: L("打开")) {
+                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: payloads[0], actionTitle: L("打开")) {
                     NSWorkspace.shared.open(link)
                 }
             } else {
-                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: codes[0])
+                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: payloads[0])
+            }
+            // 多码或 Wi-Fi 码打开带气泡的原图窗口，便于逐个查看、提取密码与打开链接。
+            if codes.count > 1 || payloads.contains(where: { Barcode.parseWiFi($0) != nil }) {
+                OCRResultPresenter.shared.presentBarcodes(image: image, codes: codes)
             }
         } catch {
             showError(error)
@@ -205,17 +221,7 @@ final class ScreenshotController {
 
     /// 从二维码内容里解析出可打开的 http(s) 链接（容忍首尾空白 / 缺 scheme）
     static func webURL(from raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(" ") else { return nil }
-        if let url = URL(string: trimmed),
-           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            return url
-        }
-        let host = trimmed.split(separator: "/").first.map(String.init) ?? trimmed
-        if host.contains("."), let url = URL(string: "https://" + trimmed), url.host != nil {
-            return url
-        }
-        return nil
+        Barcode.webURL(from: raw)
     }
 
     @available(macOS 14.0, *)

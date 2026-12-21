@@ -3,8 +3,8 @@ level: L2
 parent: ../CLAUDE.md
 members:
   CLAUDE.md: 模块成员与职责导航。
-  InlineScreenshot.swift: 原地截图会话，协调冻结画面、工具栏及选色浮层。
-  InlineScreenshotView.swift: 原地截图视图，组合标注画布和选区交互层。
+  InlineScreenshot.swift: 原地截图会话，协调冻结画面、工具栏、序号/箭头样式与选色浮层。
+  InlineScreenshotView.swift: 原地截图视图，组合标注画布、悬停窗口吸附与可调整选区交互层。
   MCPStdioServer.swift: --mcp 模式的 stdio MCP 服务，处理 JSON-RPC 并把工具调用转发给应用内服务。
   MCPToolCatalog.swift: MCP 工具清单与 JSON Schema 的唯一定义处。
   ScreenshotController.swift: 单帧截图入口，将屏幕像素路由到标注和识别。

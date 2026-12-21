@@ -127,9 +127,6 @@ struct WorkbenchView: View {
                 .menuStyle(.borderedButton)
                 .disabled(model.isExporting)
                 .help(L("添加或切换水印"))
-                Button { model.exportGIFTapped() } label: { Text(L("GIF")) }
-                    .buttonStyle(.bordered)
-                    .disabled(model.isExporting || model.duration <= 0)
             }
             Button { model.transcribeTapped() } label: {
                 if model.isTranscribing {

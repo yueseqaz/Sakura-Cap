@@ -65,10 +65,27 @@ enum PermissionCenter {
     static func openInputMonitoringSettings() { openPrivacyPane("Privacy_ListenEvent") }
     static func openAccessibilitySettings() { openPrivacyPane("Privacy_Accessibility") }
 
-    static func accessibilityGranted() -> Bool { CGPreflightPostEventAccess() }
+    /// 辅助功能包含「发送事件」与「辅助功能树读取」两项 TCC 检查：
+    /// 长截图自动滚动走前者，划词翻译读取选中文字需要后者，任一通过都视为已授权。
+    static func accessibilityGranted() -> Bool {
+        CGPreflightPostEventAccess() || AXIsProcessTrusted()
+    }
+
+    /// 划词翻译专用：读取其他应用选区需要 AXIsProcessTrusted。
+    static func axAccessibilityGranted() -> Bool { AXIsProcessTrusted() }
 
     @discardableResult
-    static func requestAccessibility() -> Bool { CGRequestPostEventAccess() }
+    static func requestAccessibility() -> Bool {
+        if CGRequestPostEventAccess() { return true }
+        return requestAXAccessibility()
+    }
+
+    /// 弹出系统「辅助功能」授权提示（首次调用会把应用加入系统设置列表）。
+    @discardableResult
+    static func requestAXAccessibility() -> Bool {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
 
     static func authorizeAccessibility() {
         if accessibilityGranted() || !requestAccessibility() {

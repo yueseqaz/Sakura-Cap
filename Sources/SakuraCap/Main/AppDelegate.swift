@@ -33,6 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 尚未选定录制模式时在屏幕顶部提示「选择录制模式开始录制」
         self.modeHint = RecordingModeHintController(controller: controller)
         self.fpsOverlay = FPSOverlay(controller: controller)
+        // 划词翻译：选中文字后浮出玻璃译标，翻译走现有翻译窗口与服务。
+        SelectionTranslationController.shared.isSuppressed = {
+            SelectionController.shared.isActive
+        }
+        SelectionTranslationController.shared.start()
         // 摄像头画中画：绑定录制状态
         CameraPiP.shared.attach(controller: controller)
 
@@ -81,8 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
 
-        // Vision 首次识别会加载模型；后台预热，不延迟菜单栏和窗口启动。
-        Task.detached(priority: .utility) { OCR.prewarm() }
+        // 首次模型编译可能需要约 20 秒；启动 45 秒后再后台预热，避免和启动/引导抢资源。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+            Task.detached(priority: .utility) { OCR.prewarm() }
+        }
 
         // 首次启动：弹出欢迎 / 引导页；之后启动静默检查更新
         if AppSettings.shared.hasCompletedOnboarding {
@@ -114,7 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak controller] _ in
-            MainActor.assumeIsolated { controller?.emergencyFinalize() }
+            MainActor.assumeIsolated {
+                controller?.emergencyFinalize()
+                OCRWorker.shutdown()
+            }
         }
 
         // 启动时不主动弹出设置窗口：仅当用户从菜单栏点击「设置…」时才打开。
@@ -140,9 +150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .recordFull: statusItem.recordFullScreen()
         case .recordWindow: statusItem.startWindowRecording()
         case .recordRegion: statusItem.recordRegionSelection()
+        case .recordGIF: statusItem.recordRegionGIFSelection()
         case .shotRegion: statusItem.screenshotRegionSelection()
+        case .shotFull: statusItem.screenshotFullScreen()
         case .ocr: statusItem.recognizeText()
         case .scrolling: statusItem.scrollingScreenshot()
+        case .translateSelection: SelectionTranslationController.shared.triggerTranslationFromHotKey()
         }
     }
 }

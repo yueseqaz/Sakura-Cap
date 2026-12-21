@@ -70,6 +70,8 @@ final class RecordingController: ObservableObject {
     @Published private(set) var targetChosen = false
     /// 本次录制会话的明确目标；不再靠上次设置猜屏幕
     @Published private(set) var sessionTarget: RecordingSessionTarget?
+    /// 本次录制输出格式：普通 MP4 或选区 GIF 动图
+    @Published private(set) var sessionFormat: RecordingOutputFormat = .video
     /// 点菜单栏时鼠标所在屏幕，用于 HUD 默认落点（并行录制也用它作为 HUD 所在屏）
     @Published private(set) var preferredDisplayID: CGDirectDisplayID?
     @Published private(set) var elapsed: TimeInterval = 0
@@ -118,6 +120,12 @@ final class RecordingController: ObservableObject {
         preferredDisplayID = id
     }
 
+    /// 设定本次录制的输出格式（HUD 上显示 GIF 模式）
+    func setSessionFormat(_ format: RecordingOutputFormat) {
+        guard state == .idle || state == .ready else { return }
+        sessionFormat = format
+    }
+
     /// 设定本次录制的明确目标（显示/区域/窗口/全部屏）
     func setSessionTarget(_ target: RecordingSessionTarget?) {
         if let id = target?.primaryDisplayID {
@@ -151,6 +159,7 @@ final class RecordingController: ObservableObject {
         banner = nil
         WindowCaptureStore.shared.clear()
         sessionTarget = nil
+        sessionFormat = .video
         targetChosen = false
         state = .ready
     }
@@ -169,6 +178,7 @@ final class RecordingController: ObservableObject {
         guard state == .ready else { return }
         WindowCaptureStore.shared.clear()
         clearSessionTarget()
+        sessionFormat = .video
         state = .idle
     }
 
@@ -211,7 +221,8 @@ final class RecordingController: ObservableObject {
     private func beginStart() {
         generation += 1
         let gen = generation
-        let microphone = automationConfiguration?.microphone ?? settings.recordMicrophone
+        let usesGIF = automationConfiguration == nil && sessionFormat == .gif
+        let microphone = usesGIF ? false : (automationConfiguration?.microphone ?? settings.recordMicrophone)
         let microphoneDeviceID = automationConfiguration?.microphoneDeviceID ?? settings.microphoneDeviceID
         banner = nil
         elapsed = 0
@@ -256,6 +267,8 @@ final class RecordingController: ObservableObject {
     private func startFlow(generation gen: Int, microphone: Bool, microphoneDeviceID: String) async {
         guard gen == generation else { return }
         let automation = automationConfiguration
+        let outputFormat: RecordingOutputFormat = automation == nil ? sessionFormat : .video
+        let isGIF = outputFormat == .gif
 
         func abort(_ message: String, showAlert: Bool = true) {
             guard gen == generation else { return }
@@ -303,7 +316,8 @@ final class RecordingController: ObservableObject {
         // 4. 生成录制计划
         let specs: [StreamSpec]
         do {
-            specs = try StreamPlanner.buildSpecs(settings: settings, catalog: catalog, automation: automation)
+            specs = try StreamPlanner.buildSpecs(settings: settings, catalog: catalog, automation: automation,
+                                                 outputFormat: outputFormat)
             for spec in specs {
                 Log.app.notice("录制计划: \(spec.displayName, privacy: .public) \(spec.pixelWidth)×\(spec.pixelHeight) @\(spec.config.sourceRect.origin.x),\(spec.config.sourceRect.origin.y)+\(spec.config.sourceRect.width)x\(spec.config.sourceRect.height) 音频=\(spec.capturesSystemAudio)")
             }
@@ -316,7 +330,7 @@ final class RecordingController: ObservableObject {
         // 点击记录（自动聚焦用）与「点击标记」显示解耦：权限可用就全程记录，
         // 只有点击标记开启时才主动申请输入监控权限、展示失败提示
         let clickIndicators = automation?.clickIndicators ?? settings.clickIndicatorEnabled
-        if automation == nil || clickIndicators {
+        if !isGIF, automation == nil || clickIndicators {
             IndicatorEngine.shared.onAnyClick = { [weak self] point in
                 self?.recordClick(at: point)
             }
@@ -326,7 +340,7 @@ final class RecordingController: ObservableObject {
                 banner = L("未获得「输入监控」权限，本次录制不含点击标记（不影响录制）。")
             }
         }
-        if automation?.keyDisplay ?? settings.keyDisplayEnabled {
+        if !isGIF, automation?.keyDisplay ?? settings.keyDisplayEnabled {
             KeyDisplay.shared.beginCapture(showOverride: automation?.keyDisplay)
             if !KeyDisplay.shared.isMonitoring {
                 banner = L("未获得「输入监控」权限，本次录制不含按键提示（不影响录制）。")
@@ -334,7 +348,7 @@ final class RecordingController: ObservableObject {
         }
 
         // 6. 麦克风：先启动并拿到实测格式（writer 建轨必须在 startWriting 之前，否则闪退）
-        let micFormat = microphone ? await startMicrophoneAndGetFormat(
+        let micFormat = (microphone && !isGIF) ? await startMicrophoneAndGetFormat(
             deviceID: microphoneDeviceID, allowFallback: automation == nil, generation: gen) : nil
         guard gen == generation else { return }
 
@@ -488,6 +502,7 @@ final class RecordingController: ObservableObject {
 
     private func finish(wasRecording: Bool, duration: TimeInterval) async {
         let automation = automationConfiguration
+        let usedFormat = sessionFormat
         if wasRecording { SoundCue.playStop(enabled: automation?.soundCues) }
         IndicatorEngine.shared.endCapture()
         IndicatorEngine.shared.onAnyClick = nil
@@ -516,7 +531,9 @@ final class RecordingController: ObservableObject {
 
         if wasRecording {
             if saved.isEmpty {
-                let message = L("本次没有录到画面，文件未保存。请在「隐私与安全性 → 屏幕录制」中确认已允许 Sakura-Cap 访问，然后重试。")
+                let message = usedFormat == .gif
+                    ? L("未能生成 GIF 动图。请缩短选区录制时长或重新选择区域后重试。")
+                    : L("本次没有录到画面，文件未保存。请在「隐私与安全性 → 屏幕录制」中确认已允许 Sakura-Cap 访问，然后重试。")
                 Log.app.error("录制零帧: \(message, privacy: .public)")
                 banner = message
                 if automation == nil {
@@ -539,10 +556,40 @@ final class RecordingController: ObservableObject {
         startTask = nil
         elapsed = 0
         clearSessionTarget()
+        sessionFormat = .video
         state = .idle
         completion?(saved.map(\.url), duration, saved.isEmpty ? banner : nil)
-        if automation == nil, let first = saved.first, settings.autoTrimAfterRecording {
+        if automation == nil, usedFormat != .gif, let first = saved.first, settings.autoTrimAfterRecording {
             WorkbenchWindowController.shared.show(url: first.url, origin: .recording, clicks: first.clicks)
+        }
+    }
+
+    /// 收尾单路输出；GIF 会话把临时 MP4 逐帧转成 GIF 后删除临时文件。
+    private func finalizeSession(_ session: StreamSession, saveFiles: Bool) async -> URL? {
+        guard let captureURL = await session.finish(discardFiles: !saveFiles) else { return nil }
+        guard session.spec.recordingFormat == .gif else { return captureURL }
+        guard saveFiles else {
+            try? FileManager.default.removeItem(at: captureURL)
+            return nil
+        }
+        do {
+            let asset = AVURLAsset(url: captureURL)
+            let duration = try await asset.load(.duration)
+            let seconds = CMTimeGetSeconds(duration)
+            guard seconds.isFinite, seconds > 0 else {
+                try? FileManager.default.removeItem(at: captureURL)
+                return nil
+            }
+            try await GIFExporter.export(asset: asset,
+                                         timeRange: CMTimeRange(start: .zero, duration: duration),
+                                         size: .original, maxPixel: 960, fps: 12,
+                                         to: session.spec.fileURL)
+            try? FileManager.default.removeItem(at: captureURL)
+            return session.spec.fileURL
+        } catch {
+            Log.app.error("GIF 录制转换失败: \(error.localizedDescription, privacy: .public)")
+            try? FileManager.default.removeItem(at: captureURL)
+            return nil
         }
     }
 
@@ -551,7 +598,7 @@ final class RecordingController: ObservableObject {
         sessions.removeAll()
         var files: [(url: URL, clicks: [RecordedClick])] = []
         for session in pending {
-            if let url = await session.finish(discardFiles: !saveFiles) {
+            if let url = await finalizeSession(session, saveFiles: saveFiles) {
                 files.append((url: url, clicks: session.recordedClicks))
             }
         }
@@ -600,7 +647,7 @@ final class RecordingController: ObservableObject {
         detachedFinalization = Task {
             var saved = await previous?.value ?? []
             for session in detached {
-                if let url = await session.finish(discardFiles: false) {
+                if let url = await finalizeSession(session, saveFiles: true) {
                     saved.append((url: url, clicks: session.recordedClicks))
                 }
             }

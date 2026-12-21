@@ -1,5 +1,5 @@
 // [INPUT]: 依赖AppKit、SettingsAppearance 与 LucideIcon。
-// [OUTPUT]: 提供带状态、动作和生命周期的小提示条。
+// [OUTPUT]: 提供带状态、动作、悬停暂停和生命周期的小提示条。
 // [POS]: Support 的短时提示入口，由采集和工具操作调用。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
@@ -18,6 +18,10 @@ final class Toast {
     private static var timer: Timer?
     private static var actionTarget: ToastAction?
     private static var generation: UInt64 = 0
+    private static var currentContainer: NSView?
+    private static var currentDetailLabel: NSTextField?
+    private static var currentStyle: Style?
+    private static var currentTitleLabel: NSTextField?
     static var reservedTopInset: CGFloat = 0
 
     private static let maxWidth: CGFloat = 360
@@ -39,9 +43,18 @@ final class Toast {
         present(title: title, detail: detail, actionTitle: nil, action: nil, level: level, style: .loading)
     }
 
-    /// 带操作按钮（如「打开」）
-    static func show(title: String, detail: String?, actionTitle: String, style: Style = .info, action: @escaping () -> Void) {
-        present(title: title, detail: detail, actionTitle: actionTitle, action: action, style: style)
+    /// 带操作按钮（如「打开」「改看双栏」）
+    static func show(title: String, detail: String?, actionTitle: String, style: Style = .info,
+                     level: NSWindow.Level? = nil, action: @escaping () -> Void) {
+        present(title: title, detail: detail, actionTitle: actionTitle, action: action, level: level, style: style)
+    }
+
+    /// 原地更新等待提示的副标题（例如秒数），避免重建整个提示条。
+    static func updateLoadingDetail(_ detail: String) {
+        guard currentStyle == .loading,
+              let detailLabel = currentDetailLabel,
+              detailLabel.stringValue != detail else { return }
+        detailLabel.stringValue = detail
     }
 
     private static func present(title: String,
@@ -55,6 +68,10 @@ final class Toast {
         timer?.invalidate()
         timer = nil
         actionTarget = nil
+        currentContainer = nil
+        currentDetailLabel = nil
+        currentStyle = nil
+        currentTitleLabel = nil
         if let previous = window {
             previous.orderOut(nil)
             window = nil
@@ -97,6 +114,9 @@ final class Toast {
         }
 
         let titleLabel = NSTextField(labelWithString: title)
+        currentTitleLabel = titleLabel
+        currentStyle = style
+        currentContainer = container
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -111,6 +131,7 @@ final class Toast {
         if let detail, !detail.isEmpty {
             let shown = detail.count > 72 ? String(detail.prefix(72)) + "…" : detail
             let detailLabel = NSTextField(labelWithString: shown)
+            currentDetailLabel = detailLabel
             detailLabel.font = .systemFont(ofSize: 11.5)
             detailLabel.textColor = .secondaryLabelColor
             detailLabel.lineBreakMode = .byTruncatingTail
@@ -170,7 +191,8 @@ final class Toast {
         Motion.fadeInWindow(toastWindow, finalOrigin: finalOrigin, slideY: Motion.reduceMotion ? 0 : 8, duration: Motion.fast)
 
         guard style != .loading else { return }
-        let duration: TimeInterval = hasAction ? 6.0 : (style == .error ? 4.2 : 2.6)
+        // 操作类提示停留更久（约 8 秒），普通成功/信息提示 4 秒，错误 5 秒。
+        let duration: TimeInterval = hasAction ? 8.0 : (style == .error ? 5.0 : 4.0)
         timer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { _ in
             Task { @MainActor in
                 guard generation == activeGen else { return }
@@ -184,6 +206,10 @@ final class Toast {
         timer?.invalidate()
         timer = nil
         actionTarget = nil
+        currentContainer = nil
+        currentDetailLabel = nil
+        currentStyle = nil
+        currentTitleLabel = nil
         guard let current = window else { return }
         window = nil
         Motion.fadeOutWindow(current, slideY: Motion.reduceMotion ? 0 : 6, duration: Motion.fast)

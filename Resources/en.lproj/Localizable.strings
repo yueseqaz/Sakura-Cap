@@ -1183,3 +1183,185 @@
 "色相" = "Hue";
 "鲜艳程度 %d%%，亮度 %d%%" = "Saturation %d%%, brightness %d%%";
 "选择录制模式开始录制" = "Choose a recording mode to start recording";
+
+"中英互译" = "Chinese ↔ English";
+
+"测量：移动测元素宽高，点击两点测间距" = "Measure: hover for element size, click two points for distance";
+
+"移动鼠标自动测量元素宽高 · 点击两点测量间距" = "Move to measure element size · Click two points to measure spacing";
+
+"支持像素 / CSS 坐标与颜色，按 Esc 取消" = "Shows pixel / CSS size, position and color. Press Esc to cancel.";
+
+"测量" = "Measure";
+
+"测量失败" = "Measurement failed";
+
+"移动鼠标测元素宽高 · 点击两点测间距 · 右键重新测量 · Esc 退出" = "Move to measure element size · Click two points for spacing · Right-click to restart · Esc to exit";
+
+"测量需要 macOS 14 或更高版本" = "Measurement requires macOS 14 or later";
+
+"GIF 动图" = "GIF animation";
+
+"MP4 视频" = "MP4 video";
+
+"Wi-Fi 网络" = "Wi-Fi network";
+
+"↩ 编辑 · C 复制 · S 保存 · T 识字 · Y 翻译 · F 对齐窗口 · U 自动识别 · E 上次选区 · H 快捷键" = "↩ Edit · C Copy · S Save · T OCR · Y Translate · F Snap Window · U Auto-detect · E Last Region · H Shortcuts";
+
+"一键脱敏敏感信息（邮箱、手机号、银行卡、API Key）" = "Redact sensitive info (email, phone, bank card, API Key) in one click";
+
+"中号" = "Medium";
+
+"二维码内容" = "QR code content";
+
+"二维码识别" = "QR code recognition";
+
+"仅本次截图生效" = "Applies to this screenshot only";
+
+"保留换行" = "Preserve line breaks";
+
+"共 %d 行" = "%d lines total";
+
+"关闭悬浮译标" = "Disable translation bubble";
+
+"划词翻译" = "Select-to-translate";
+
+"划词翻译设置…" = "Selection translation settings…";
+
+"划词翻译需要「辅助功能」权限" = "Select-to-translate requires Accessibility permission";
+
+"单击/拖拽框选 · 滚轮切层级 · 方向键微调 · U 自动识别 · F 对齐窗口 · 右键/Esc 取消" = "Click/drag to select · Scroll to switch levels · Arrow keys to nudge · U auto-detect · F snap window · Right-click/Esc to cancel";
+
+"单击吸附窗口 · 拖拽框选 · 滚轮切层级 · U 自动识别 · 右键/Esc 取消" = "Click to snap window · Drag to select · Scroll to switch levels · U auto-detect · Right-click/Esc to cancel";
+
+"双栏查看" = "Side-by-side view";
+
+"双栏窗口" = "Side-by-side window";
+
+"取色 / 放大镜 / 测量" = "Pick color / Magnifier / Measure";
+
+"可撤销或继续调整" = "Undo or keep adjusting";
+
+"合并段落" = "Merge paragraphs";
+
+"回填" = "Paste back";
+
+"回填到原应用" = "Paste back to source app";
+
+"复制 / 保存 / 贴图" = "Copy / Save / Pin";
+
+"复制全文" = "Copy all text";
+
+"复制全部二维码内容" = "Copy all QR contents";
+
+"复制密码" = "Copy password";
+
+"复制表格" = "Copy table";
+
+"大号" = "Large";
+
+"字号预设" = "Font size presets";
+
+"密码" = "Password";
+
+"对齐窗口 / 自动识别 / 上次选区" = "Snap window / Auto-detect / Last region";
+
+"小号" = "Small";
+
+"已关闭自动识别窗口" = "Auto window detection off";
+
+"已复制 Markdown 表格" = "Markdown table copied";
+
+"已复制 TSV 表格" = "TSV table copied";
+
+"已复制二维码内容" = "QR code content copied";
+
+"已开启自动识别窗口" = "Auto window detection on";
+
+"已等待 %d 秒" = "Waited %d seconds";
+
+"已脱敏 %d 处" = "Redacted %d areas";
+
+"快捷识字" = "Quick OCR";
+
+"快捷键提示 / 直接退出 / 逐层退回" = "Shortcut tips / Quit / Step back";
+
+"快捷键操作" = "Keyboard shortcuts";
+
+"拖拽框选 GIF 录制区域（区域不跨屏），按 Esc 取消" = "Drag to select GIF recording area (single screen). Press Esc to cancel";
+
+"拖拽框选截图区域 · 双击全屏 · 滚轮切层级 · U 自动识别 · 右键/Esc 取消" = "Drag to select capture area · Double-click for full screen · Scroll to switch levels · U auto-detect · Right-click/Esc to cancel";
+
+"按 H 隐藏" = "Press H to hide";
+
+"排版" = "Layout";
+
+"改看双栏" = "Switch to side-by-side";
+
+"文字排版" = "Text layout";
+
+"文字排版方式" = "Text layout mode";
+
+"文字识别" = "Text recognition";
+
+"无密码" = "No password";
+
+"未发现敏感信息" = "No sensitive info found";
+
+"未能生成 GIF 动图。请缩短选区录制时长或重新选择区域后重试。" = "Could not generate GIF. Try a shorter region recording or select a different area and try again.";
+
+"本机 Vision" = "Local Vision";
+
+"样式" = "Style";
+
+"正在查找敏感信息…" = "Searching for sensitive info…";
+
+"液态玻璃" = "Liquid Glass";
+
+"点击复制 Markdown 表格，按住 Option 复制 TSV" = "Click to copy Markdown table, hold Option to copy TSV";
+
+"界面材质" = "Interface material";
+
+"直线" = "Line";
+
+"矩形 箭头 画笔 文字 序号 马赛克" = "Rectangle Arrow Pen Text Number Mosaic";
+
+"磨砂玻璃" = "Frosted Glass";
+
+"移动或缩放选区 / 调整标注大小" = "Move or resize selection / adjust annotation size";
+
+"立即翻译" = "Translate now";
+
+"精确/代码" = "Exact/Code";
+
+"经典" = "Classic";
+
+"结果展示" = "Result display";
+
+"翻译选中文字" = "Translate selected text";
+
+"脱敏" = "Redact";
+
+"自动" = "Auto";
+
+"识字 / 翻译" = "OCR / Translate";
+
+"译文已复制" = "Translation copied";
+
+"请在系统设置中允许 Sakura-Cap，然后重试。" = "Please allow Sakura-Cap in System Settings, then try again.";
+
+"请框选要翻译的区域" = "Drag to select the area to translate";
+
+"这里不能自动贴回，请手动粘贴" = "Cannot paste back here automatically. Please paste manually.";
+
+"选中文字后显示悬浮译标" = "Show translation bubble after selecting text";
+
+"选区录制 GIF" = "Record GIF Region";
+
+"长截图自动滚动、划词翻译" = "Scrolling capture auto-scroll, select-to-translate";
+
+"长截图自动滚动与划词翻译需要。" = "Scrolling capture auto-scroll and select-to-translate require";
+
+"隐藏网络" = "Hide network";
+
+"静默复制" = "Silent copy";

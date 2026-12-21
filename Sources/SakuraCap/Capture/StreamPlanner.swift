@@ -16,10 +16,12 @@ import CoreVideo
 @MainActor
 enum StreamPlanner {
     static func buildSpecs(settings: AppSettings, catalog: DisplayCatalog,
-                           automation: AutomationRecordingConfiguration? = nil) throws -> [StreamSpec] {
+                           automation: AutomationRecordingConfiguration? = nil,
+                           outputFormat: RecordingOutputFormat = .video) throws -> [StreamSpec] {
         guard let directory = automation?.outputDirectory ?? settings.outputDirectory else { throw RecordingError.noOutputDirectory }
         let stamp = FileName.base(pattern: automation?.fileNamePattern)
-        let systemAudio = automation?.systemAudio ?? settings.recordSystemAudio
+        let format: RecordingOutputFormat = automation == nil ? outputFormat : .video
+        let systemAudio = format == .gif ? false : (automation?.systemAudio ?? settings.recordSystemAudio)
         let resolution = automation?.outputResolution ?? settings.outputResolution
         var specs: [StreamSpec] = []
         var window: (filter: SCContentFilter, name: String)?
@@ -35,17 +37,20 @@ enum StreamPlanner {
             let scale = CGFloat(filter.pointPixelScale)
             let (w, h) = evenDimensions(Int((filter.contentRect.width * scale).rounded()),
                                         Int((filter.contentRect.height * scale).rounded()))
+            let urls = outputURLs(in: directory, stamp: stamp, suffix: " - \(pending.name)", format: format)
             specs.append(StreamSpec(displayID: nil,
                                     filter: filter,
                                     config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: .zero,
                                                        capturesAudio: systemAudio),
-                                    fileURL: fileURL(in: directory, stamp: stamp, suffix: " - \(pending.name)"),
+                                    fileURL: urls.output,
                                     pixelWidth: w,
                                     pixelHeight: h,
                                     cropRect: nil,
                                     capturesSystemAudio: systemAudio,
                                     displayName: pending.name,
-                                    captureBounds: filter.contentRect))
+                                    captureBounds: filter.contentRect,
+                                    recordingFormat: format,
+                                    temporaryCaptureURL: urls.capture))
             return specs
         }
 
@@ -110,17 +115,21 @@ enum StreamPlanner {
                 // 并行模式下系统音频只写进主屏文件，避免 N 份重复音轨
                 let capturesAudio = systemAudio && (chosen.count == 1 || info.isMain)
                 let suffix = chosen.count > 1 ? " - \(FileName.sanitize(info.name))" : ""
+                let urls = outputURLs(in: directory, stamp: stamp, suffix: suffix, format: format,
+                                      excluding: Set(specs.map(\.fileURL)))
                 specs.append(StreamSpec(displayID: info.id,
                                         filter: filter,
                                         config: baseConfig(settings: settings, automation: automation, width: w, height: h, source: source,
                                                            capturesAudio: capturesAudio),
-                                        fileURL: fileURL(in: directory, stamp: stamp, suffix: suffix, excluding: Set(specs.map(\.fileURL))),
+                                        fileURL: urls.output,
                                         pixelWidth: w,
                                         pixelHeight: h,
                                         cropRect: nil,
                                         capturesSystemAudio: capturesAudio,
                                         displayName: info.name,
-                                        captureBounds: CGDisplayBounds(info.id)))
+                                        captureBounds: CGDisplayBounds(info.id),
+                                        recordingFormat: format,
+                                        temporaryCaptureURL: urls.capture))
             }
         case .region:
             guard let region else { throw RecordingError.noRegion }
@@ -145,18 +154,21 @@ enum StreamPlanner {
             let regionBounds = CGRect(origin: CGPoint(x: displayOrigin.x + region.sckRect.minX,
                                                       y: displayOrigin.y + region.sckRect.minY),
                                       size: region.sckRect.size)
+            let urls = outputURLs(in: directory, stamp: stamp, suffix: L(" - 区域"), format: format)
             specs.append(StreamSpec(displayID: region.displayID,
                                     filter: filter,
                                     config: baseConfig(settings: settings, automation: automation,
                                                        width: fullWidth, height: fullHeight, source: .zero,
                                                        capturesAudio: systemAudio),
-                                    fileURL: fileURL(in: directory, stamp: stamp, suffix: L(" - 区域")),
+                                    fileURL: urls.output,
                                     pixelWidth: w,
                                     pixelHeight: h,
                                     cropRect: crop,
                                     capturesSystemAudio: systemAudio,
                                     displayName: "区域",
-                                    captureBounds: regionBounds))
+                                    captureBounds: regionBounds,
+                                    recordingFormat: format,
+                                    temporaryCaptureURL: urls.capture))
         }
 
         guard !specs.isEmpty else { throw RecordingError.noSpecs }
@@ -200,8 +212,15 @@ enum StreamPlanner {
         return config
     }
 
-    private static func fileURL(in directory: URL, stamp: String, suffix: String, excluding: Set<URL> = []) -> URL {
-        let preferred = directory.appendingPathComponent("\(stamp)\(FileName.sanitize(suffix)).mp4")
-        return FileName.availableURL(for: preferred, excluding: excluding)
+    private static func outputURLs(in directory: URL, stamp: String, suffix: String,
+                                   format: RecordingOutputFormat,
+                                   excluding: Set<URL> = []) -> (output: URL, capture: URL?) {
+        let base = "\(stamp)\(FileName.sanitize(suffix))"
+        let preferred = directory.appendingPathComponent("\(base).\(format.fileExtension)")
+        let output = FileName.availableURL(for: preferred, excluding: excluding)
+        guard format == .gif else { return (output, nil) }
+        // GIF 先由现有采集管线写入隐藏的临时 MP4，停止后再逐帧取帧编码为 GIF。
+        let temporary = directory.appendingPathComponent(".sakuracap-gif-\(UUID().uuidString).mp4")
+        return (output, temporary)
     }
 }

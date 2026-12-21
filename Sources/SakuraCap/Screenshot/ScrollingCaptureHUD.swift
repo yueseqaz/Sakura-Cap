@@ -161,12 +161,7 @@ struct ScrollingHUDView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            Capsule(style: .continuous)
-                .fill(HUDChrome.background)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(HUDChrome.border, lineWidth: 0.75)
+            GlassSurfaceBackground(role: .floatingPanel, capsule: true, preferDarkChrome: true)
         )
         .clipShape(Capsule(style: .continuous))
         .fixedSize(horizontal: true, vertical: false)

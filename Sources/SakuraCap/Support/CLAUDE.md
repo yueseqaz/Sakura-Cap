@@ -15,7 +15,7 @@ members:
   ModalAlert.swift: 模态确认入口，按文档或覆盖层选择呈现层级。
   OutputDirectoryPicker.swift: 录制、截图及导出的共享目录选择、验证与记忆。
   SoundCue.swift: 录制开始和结束提示音入口。
-  Toast.swift: 短时提示窗口，支持状态图标、持续加载与操作按钮。
+  Toast.swift: 短时提示窗口，支持状态图标、持续加载、等待详情更新与操作按钮。
   TranslationService.swift: 翻译服务配置及请求，供翻译和聊天共用。
   UpdateChecker.swift: GitHub 版本查询，驱动更新说明与安装入口。
   UpdateInstaller.swift: 更新安装会话，协调下载校验与应用替换。

@@ -117,66 +117,6 @@ extension WorkbenchViewModel {
         }
     }
 
-    func exportGIFTapped() {
-        guard duration > 0.05 else { status = L("裁剪区间太短"); return }
-        guard !isExporting, let directory = OutputDirectoryPicker.ensureDirectory() else { return }
-        if editingAnnotationID != nil { finishAnnotationSelection(commit: true) }
-        let outURL = exportURL(in: directory, ext: "gif")
-        let alert = NSAlert()
-        alert.messageText = L("导出 GIF")
-        alert.informativeText = String(format: L("将导出为「%@」。"), outURL.lastPathComponent)
-            + "\n" + L("GIF 适合短片段，较长视频会较慢、文件较大。")
-        let label = NSTextField(labelWithString: L("尺寸"))
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: GIFSize.allCases.map { $0.label })
-        popup.selectItem(at: 0)
-        let accessory = NSStackView(views: [label, popup])
-        accessory.orientation = .horizontal
-        accessory.spacing = 8
-        accessory.frame = NSRect(x: 0, y: 0, width: 220, height: 28)
-        alert.accessoryView = accessory
-        alert.addButton(withTitle: L("导出"))
-        alert.addButton(withTitle: L("取消"))
-        guard runModalAlert(alert, for: presentationWindow) == .alertFirstButtonReturn else { return }
-        let index = max(0, min(popup.indexOfSelectedItem, GIFSize.allCases.count - 1))
-        let size = GIFSize.allCases[index]
-        Task { await self.exportGIF(size: size, to: outURL) }
-    }
-
-    func exportGIF(size: GIFSize, to outURL: URL) async {
-        guard duration > 0.05 else { status = L("裁剪区间太短"); return }
-        guard let media else { status = L("无法读取视频时长"); return }
-        isExporting = true
-        status = nil
-        player.pause()
-        isPlaying = false
-        defer { isExporting = false }
-
-        do {
-            let built = try await WorkbenchEngine.build(asset: media.asset, document: document,
-                                                        videoSource: videoTrack, audioSources: audioSourceTracks)
-            try await GIFExporter.export(asset: built.composition,
-                                         timeRange: CMTimeRange(start: .zero,
-                                                                duration: CMTime(seconds: built.duration, preferredTimescale: 600)),
-                                         size: size,
-                                         videoComposition: WorkbenchEngine.videoComposition(document: document,
-                                                                                             base: built.composition,
-                                                                                             renderSize: videoSize),
-                                         to: outURL)
-            status = String(format: L("已导出 %@"), outURL.lastPathComponent)
-            NSWorkspace.shared.activateFileViewerSelecting([outURL])
-            Toast.show(title: L("GIF 导出完成"), detail: outURL.lastPathComponent)
-        } catch {
-            Log.app.error("GIF 导出失败: \(error.localizedDescription, privacy: .public)")
-            status = String(format: L("导出失败：%@"), error.localizedDescription)
-            let alert = NSAlert()
-            alert.messageText = L("导出失败")
-            alert.informativeText = error.localizedDescription
-            alert.addButton(withTitle: L("好"))
-            runModalAlert(alert, for: presentationWindow)
-        }
-    }
-
     /// 截帧：把播放头所在帧（含特效与标注）存为 PNG，并打开标注编辑器
     func captureFrameTapped() {
         guard !isExporting, let dir = OutputDirectoryPicker.ensureDirectory() else { return }

@@ -10,6 +10,7 @@ members:
   ColorPickerOverlay.swift: 全局取色覆盖层，采样显示器像素并复制 HEX。
   CountdownOverlay.swift: 录制倒计时覆盖层，在采集写入前呈现。
   FPSOverlay.swift: 录制帧率悬浮提示，订阅实时采集统计。
+  GlassSurface.swift: 统一玻璃材质背板、完成层与 SwiftUI 背景，供 HUD、设置、翻译窗口与划词浮标复用。
   HotKeyRecorder.swift: 快捷键输入控件，采集组合键并写入设置。
   ImageConvertWindow.swift: 批量图片编码窗口，提供可撤销的队列、实时编码预览和导出反馈。
   ImageStitchWindow.swift: 图片拼接窗口，承载自由布局、吸附与导出。
@@ -26,7 +27,9 @@ members:
   RecordingHUD.swift: 录制控制条，承载准备状态、录制方式、帧率/分辨率、设备菜单与录制命令。
   RecordingModeHintOverlay.swift: 录制准备提示浮层，在未选定录制模式时显示屏幕提示词。
   RecordingFrameOverlay.swift: 录制目标边框提示，按会话目标框住被录屏幕/窗口且不进入采集。
-  RegionSelection/: 录制区域、窗口和显示器的可视化选择层。
+  SelectionTextReader.swift: 划词取词与回填引擎，优先 AX 读取并受控兜底剪贴板。
+  SelectionTranslationController.swift: 划词手势监听、玻璃悬浮译标与快捷键取词入口，复用现有翻译窗口。
+  RegionSelection/: 录制区域、窗口和显示器的可视化选择层，含截图窗口吸附候选与上次选区记忆。
   SettingsAppearance.swift: 界面颜色令牌、控件样式与动态外观表面。
   StatusItemController.swift: 菜单栏入口，路由采集、编辑、设置和工具命令。
   TranslationWindow.swift: 翻译窗口，连接原文编辑与翻译服务。

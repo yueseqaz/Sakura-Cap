@@ -86,9 +86,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(makeItem(L("取消录制"), #selector(menuToggle)))
             menu.addItem(audioMenuItem())
         } else {
-            menu.addItem(makeItem(L("截屏"), #selector(screenshotEntry)))
+            menu.addItem(makeItem(L("区域截图"), #selector(screenshotRegion)))
+            menu.addItem(makeItem(L("全屏截图"), #selector(screenshotDisplay)))
+            menu.addItem(makeItem(L("快捷识字"), #selector(ocrRegion)))
             menu.addItem(makeItem(L("滚动截屏…"), #selector(scrollingCapture)))
             menu.addItem(makeItem(L("开始录制"), #selector(openRecordingHUD)))
+            menu.addItem(makeItem(L("选区录制 GIF"), #selector(recordRegionGIF)))
 
             menu.addItem(audioMenuItem())
 
@@ -116,6 +119,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             ? L("结束屏幕标注") : L("屏幕标注"), #selector(menuScreenAnnotation))
         annotation.state = ScreenAnnotationController.shared.isActive ? .on : .off
         toolsMenu.addItem(annotation)
+        toolsMenu.addItem(makeItem(L("测量"), #selector(menuMeasure)))
         let preview = makeItem(L("镜头预览"), #selector(menuCameraPreview))
         preview.state = CameraPiP.shared.previewEnabled ? .on : .off
         toolsMenu.addItem(preview)
@@ -207,6 +211,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// 录制 HUD 上切换 全屏 / 区域 / 窗口
     func chooseRecordingMode(_ mode: RecordingModeChoice) {
         guard controller.state == .idle || controller.state == .ready else { return }
+        controller.setSessionFormat(.video)
         switch mode {
         case .fullScreen:
             WindowCaptureStore.shared.clear()
@@ -239,13 +244,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
-    @objc private func screenshotEntry() { screenshotRegionSelection() }
-
     @objc private func menuToggle() { controller.toggle() }
     @objc private func menuCancelArmed() { controller.cancelArmed() }
     @objc private func menuPause() { controller.togglePause() }
     @objc private func menuCameraPreview() { CameraPiP.shared.togglePreview() }
     @objc private func menuScreenAnnotation() { ScreenAnnotationController.shared.toggle() }
+
+    @objc private func menuMeasure() {
+        Task { @MainActor in
+            guard PermissionCenter.screenCaptureGranted() else {
+                showScreenCapturePermissionAlert()
+                return
+            }
+            await MeasurementController.shared.begin()
+        }
+    }
 
     // 菜单项 / 全局快捷键 共用入口
     func recordFullScreen() {
@@ -262,6 +275,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         beginSelection(.displayOnly)
     }
     func recordRegionSelection() { beginSelection(.regionOnly) }
+    func recordRegionGIFSelection() { beginSelection(.regionOnly, purpose: .recordGIF) }
     func screenshotFullScreen() {
         Task { @MainActor in
             guard PermissionCenter.screenCaptureGranted() else {
@@ -294,6 +308,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func recordDisplay() { recordFullScreen() }
     @objc private func recordRegion() { recordRegionSelection() }
+    @objc private func recordRegionGIF() { recordRegionGIFSelection() }
     @objc private func screenshotDisplay() { screenshotFullScreen() }
     @objc private func screenshotRegion() { screenshotRegionSelection() }
     @objc private func screenshotWindow() { screenshotWindowSelection() }
@@ -487,7 +502,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         WindowPresentation.configure(window)
         window.isReleasedWhenClosed = false
         window.sharingType = .readOnly
-        window.contentView = NSHostingView(rootView: PanelView(viewModel: viewModel))
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        let hosting = NSHostingView(rootView: PanelView(viewModel: viewModel))
+        hosting.wantsLayer = true
+        window.contentView = hosting
         window.center()
         settingsWindow = window
         return window

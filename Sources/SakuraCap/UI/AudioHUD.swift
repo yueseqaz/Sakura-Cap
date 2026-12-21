@@ -104,6 +104,11 @@ final class AudioHUDView: NSView {
     private var state: AudioRecorderController.State = .recording
     private let sourceSegmented: NSSegmentedControl
 
+    private let backdrop = GlassBackdropView(frame: .zero,
+                                             role: .floatingPanel,
+                                             cornerRadius: 24,
+                                             capsule: true,
+                                             preferDarkChrome: true)
     private let dot = NSView()
     private let timeField = NSTextField(labelWithString: "00:00")
     private var bars: [NSView] = []
@@ -127,9 +132,9 @@ final class AudioHUDView: NSView {
         wantsLayer = true
         layer?.cornerRadius = 24
         layer?.masksToBounds = true
-        layer?.backgroundColor = NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.94).cgColor
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
-        layer?.borderWidth = 0.75
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
 
         dot.wantsLayer = true
         dot.layer?.backgroundColor = NSColor.systemRed.cgColor

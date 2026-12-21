@@ -28,13 +28,28 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private func preferredScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func center(_ window: NSWindow, on screen: NSScreen?) {
+        guard let screen else { window.center(); return }
+        let visible = screen.visibleFrame
+        let size = NSSize(width: min(window.frame.width, visible.width),
+                          height: min(window.frame.height, visible.height))
+        let origin = NSPoint(x: round(visible.midX - size.width / 2),
+                             y: round(visible.midY - size.height / 2))
+        window.setFrame(NSRect(origin: origin, size: size), display: false)
+    }
+
     func show() {
-        NSApp.activate(ignoringOtherApps: true)
         if window == nil {
             let model = OnboardingFlowModel()
             model.onFinish = { [weak self] in self?.dismiss() }
             let window = OnboardingWindow()
             window.delegate = self
+            window.onUserInteraction = { [weak window] in window?.level = .normal }
             window.sharingType = .readOnly
             window.contentView = NSHostingView(rootView: OnboardingRootView(model: model))
             self.model = model
@@ -42,8 +57,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         }
         model?.prepareForShow()
         guard let window else { return }
-        window.center()
+        center(window, on: preferredScreen())
         window.alphaValue = 0
+        window.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -115,8 +133,24 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 }
 
 final class OnboardingWindow: NSWindow {
+    /// 引导首次出现时保持浮动，确保从后台/终端拉起也能被看到；
+    /// 用户真正点击窗口或按键后再恢复普通层级，避免一直挡住系统设置。
+    var onUserInteraction: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .keyDown:
+            if level != .normal { onUserInteraction?() }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
     init() {
-        let visible = NSScreen.main?.visibleFrame
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let visible = screen?.visibleFrame
             ?? NSScreen.screens.first?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = NSSize(width: min(visible.width * 0.85, 1080), height: min(visible.height * 0.85, 720))

@@ -39,6 +39,6 @@ struct VerifyOCR {
         case .empty: break
         default: fatalError("Blank image must be empty, not a runtime failure")
         }
-        print("OCR verified: 3 fresh-process Chinese/English runs + blank image")
+        print("OCR verified: 3 persistent-worker Chinese/English runs + blank image")
     }
 }

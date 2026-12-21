@@ -49,6 +49,18 @@ enum AnnotationTool: Int, CaseIterable, Identifiable {
     var availableLive: Bool { self != .crop && self != .magnifier }
 }
 
+enum ArrowStyle: Int, CaseIterable, Identifiable {
+    case arrow = 0, line = 1
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .arrow: return L("箭头")
+        case .line: return L("直线")
+        }
+    }
+}
+
 enum MosaicStyle: Int, CaseIterable, Identifiable {
     case pixelate, blur, hexagon
 
@@ -74,6 +86,11 @@ struct Annotation: Equatable {
     /// to their historical lineWidth-derived size when this is nil.
     var fontSize: CGFloat? = nil
     var color: NSColor
+    /// Arrow annotations can be rendered as an arrowhead or a plain straight line.
+    var arrowStyle: ArrowStyle = .arrow
+    /// Diameter of a numbered step badge in source-image points. Older
+    /// annotations fall back to the historical 36-point diameter.
+    var numberSize: CGFloat? = nil
     var mosaicStyle: MosaicStyle = .pixelate
     var mosaicStrength: CGFloat = 4
     var lineWidth: CGFloat = 4
@@ -83,6 +100,7 @@ struct Annotation: Equatable {
     static func == (lhs: Annotation, rhs: Annotation) -> Bool {
         lhs.tool == rhs.tool && lhs.points == rhs.points && lhs.text == rhs.text
             && lhs.textWidth == rhs.textWidth && lhs.fontSize == rhs.fontSize
+            && lhs.arrowStyle == rhs.arrowStyle && lhs.numberSize == rhs.numberSize
             && lhs.mosaicStyle == rhs.mosaicStyle
             && lhs.mosaicStrength == rhs.mosaicStrength && lhs.lineWidth == rhs.lineWidth
             && lhs.isFilled == rhs.isFilled

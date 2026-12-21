@@ -1,6 +1,6 @@
 // [INPUT]: 依赖AVFoundation、录制设置与 LucideIcon。
 // [OUTPUT]: 提供摄像头画中画控制器与预览浮窗。
-// [POS]: Camera 的设备采集和浮窗入口，跟随录制目标与当前自动化会话配置。
+// [POS]: Camera 的设备采集和浮窗入口，跟随录制目标与当前自动化会话配置；GIF 会话收起画中画。
 // [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 import AppKit
 import AVFoundation
@@ -84,6 +84,10 @@ final class CameraPiP: ObservableObject {
         guard self.controller == nil else { return }
         self.controller = controller
         controller.$state
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.sync() }
+            .store(in: &cancellables)
+        controller.$sessionFormat
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.sync() }
             .store(in: &cancellables)
@@ -180,9 +184,12 @@ final class CameraPiP: ObservableObject {
     func sync() {
         let visible: [RecordingController.State] = [.ready, .preparing, .countdown, .recording]
         if automation == nil { automationCameraClosed = false }
+        let activeSession = controller.map { visible.contains($0.state) } == true
+        // GIF 只采集屏幕画面，不使用摄像头画中画；连预览窗也要立即收起，避免被 SCStream 录进 GIF。
+        let gifSession = automation == nil && controller?.sessionFormat == .gif && activeSession
         let enabled = automation.map { $0.cameraPiP && !automationCameraClosed } ?? AppSettings.shared.cameraPiPEnabled
-        guard showingPreview || (enabled && controller.map { visible.contains($0.state) } == true) else {
-            stop(immediately: automation != nil)
+        guard !gifSession, showingPreview || (enabled && activeSession) else {
+            stop(immediately: automation != nil || gifSession)
             return
         }
         start()

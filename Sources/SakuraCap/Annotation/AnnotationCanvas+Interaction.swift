@@ -9,6 +9,18 @@ extension AnnotationCanvas {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
+    func finishMeasureInteraction() {
+        isMeasuring = false
+        measureHoverPoint = nil
+        measureCaliper = nil
+        measurePressPoint = nil
+        measurePressMoved = false
+        window?.acceptsMouseMovedEvents = false
+        window?.invalidateCursorRects(for: self)
+        onChange?()
+        onMeasurementCompleted?()
+    }
+
     // MARK: 选中 / 编辑
 
     func handlePoints(_ a: Annotation) -> [CGPoint] {
@@ -45,7 +57,8 @@ extension AnnotationCanvas {
             return textVisualRect(for: a).insetBy(dx: -4, dy: -4)
         case .number:
             guard let p = a.points.first else { return .zero }
-            return CGRect(x: p.x - 20, y: p.y - 20, width: 40, height: 40)
+            let half = (a.numberSize ?? 36) / 2 + 2
+            return CGRect(x: p.x - half, y: p.y - half, width: half * 2, height: half * 2)
         default:
             guard a.points.count >= 2 else { return .zero }
             return imageRect(a.points[0], a.points[1]).insetBy(dx: -8, dy: -8)
@@ -225,6 +238,34 @@ extension AnnotationCanvas {
         }
     }
 
+    func applyArrowStyle(_ style: ArrowStyle) {
+        arrowStyle = style
+        guard let index = selectedIndex, annotations.indices.contains(index),
+              annotations[index].tool == .arrow else {
+            needsDisplay = true
+            return
+        }
+        guard annotations[index].arrowStyle != style else { return }
+        pushUndo()
+        annotations[index].arrowStyle = style
+        needsDisplay = true
+        onChange?()
+    }
+
+    func applyNumberSize(_ size: CGFloat) {
+        let value = min(Self.numberSizeRange.upperBound, max(Self.numberSizeRange.lowerBound, size))
+        numberSize = value
+        if let index = selectedIndex, annotations.indices.contains(index), annotations[index].tool == .number {
+            if Date().timeIntervalSince(lastNumberSizeEdit) > 0.6 { pushUndo() }
+            lastNumberSizeEdit = Date()
+            annotations[index].numberSize = value
+            needsDisplay = true
+            onChange?()
+        } else {
+            lastNumberSizeEdit = .distantPast
+        }
+    }
+
     func applyMosaicStyle(_ s: MosaicStyle) {
         mosaicStyle = s
         if let index = selectedIndex, annotations.indices.contains(index), annotations[index].tool == .mosaic {
@@ -242,6 +283,24 @@ extension AnnotationCanvas {
             needsDisplay = true
             onChange?()
         }
+    }
+
+    /// 方向键移动当前选中的标注（Shift 加速 5px），并限制在图片范围内。
+    func nudgeSelectedAnnotation(dx: CGFloat, dy: CGFloat, step: CGFloat) -> Bool {
+        guard let index = selectedIndex, annotations.indices.contains(index) else { return false }
+        let box = boundingBox(annotations[index])
+        let limit = CGRect(origin: .zero, size: imageSize)
+        let moveX = min(max(-box.minX, dx * step), max(0, limit.maxX - box.maxX))
+        let moveY = min(max(-box.minY, dy * step), max(0, limit.maxY - box.maxY))
+        guard abs(moveX) > 0.001 || abs(moveY) > 0.001 else { return false }
+        pushUndo()
+        for k in annotations[index].points.indices {
+            annotations[index].points[k].x += moveX
+            annotations[index].points[k].y += moveY
+        }
+        needsDisplay = true
+        onChange?()
+        return true
     }
 
     func deleteSelected() {
@@ -313,19 +372,18 @@ extension AnnotationCanvas {
             if let picked { onColorPicked?(picked) }
             return
         }
-        // 测量：点第一个点，再点第二个点
+        // 测量：悬停为 MSnip 式四向像素卡尺；点击两点（或按住拖动）测任意间距。
         if isMeasuring {
             if measureStart == nil {
                 measureStart = point
                 measureEnd = point
+                measurePressPoint = point
+                measurePressMoved = false
+                measureCaliper = nil
                 onChange?()
             } else {
                 measureEnd = point
-                isMeasuring = false
-                window?.acceptsMouseMovedEvents = false
-                window?.invalidateCursorRects(for: self)
-                onChange?()
-                onMeasurementCompleted?()
+                finishMeasureInteraction()
             }
             needsDisplay = true
             return
@@ -387,12 +445,14 @@ extension AnnotationCanvas {
             current = Annotation(tool: .pen, points: [point], color: color, lineWidth: lineWidth)
         case .arrow, .rectangle, .ellipse, .mosaic, .magnifier:
             current = Annotation(tool: tool, points: [point, point], color: color,
-                                 mosaicStyle: mosaicStyle, mosaicStrength: mosaicStrength,
+                                 arrowStyle: arrowStyle, mosaicStyle: mosaicStyle,
+                                 mosaicStrength: mosaicStrength,
                                  lineWidth: lineWidth, isFilled: shapeFilled)
         case .text:
             beginTextInput(at: point)
         case .number:
-            commit(Annotation(tool: .number, points: [point], text: "\(nextNumber())", color: color))
+            commit(Annotation(tool: .number, points: [point], text: "\(nextNumber())", color: color,
+                              numberSize: numberSize))
         case .crop:
             cropAnchor = point
             setCropRect(CGRect(origin: point, size: .zero))
@@ -420,6 +480,15 @@ extension AnnotationCanvas {
             }
             watermark = config
             onChange?()
+            needsDisplay = true
+            return
+        }
+        if isMeasuring, measureStart != nil, let press = measurePressPoint {
+            let threshold = 3 / max(displayScale, 0.01)
+            if !measurePressMoved, hypot(point.x - press.x, point.y - press.y) >= threshold {
+                measurePressMoved = true
+            }
+            if measurePressMoved { measureEnd = point }
             needsDisplay = true
             return
         }
@@ -519,7 +588,9 @@ extension AnnotationCanvas {
         let startDistance = max(1, hypot(start.rect.width, start.rect.height))
         let scale = max(0.15, hypot(point.x - anchorX, point.y - anchorY) / startDistance)
         let fontSize = min(112, max(8, start.fontSize * scale))
-        let scaledWidth = min(bounds.width, max(minimumWidth, start.textWidth * scale))
+        // 字号触顶/触底后文字框同步停止缩放，拖拽手柄不会继续把文字框撑大。
+        let appliedScale = start.fontSize > 0 ? fontSize / start.fontSize : scale
+        let scaledWidth = min(bounds.width, max(minimumWidth, start.textWidth * appliedScale))
         let previewHeight = textLayout(for: annotations[index].text, at: .zero,
                                        lineWidth: annotations[index].lineWidth,
                                        textWidth: scaledWidth, fontSize: fontSize).rect.height
@@ -541,9 +612,23 @@ extension AnnotationCanvas {
             needsDisplay = true
             return
         }
-        // 测量第一个点已确定时，线随光标预览
-        if isMeasuring, measureStart != nil {
-            measureEnd = point
+        if isMeasuring {
+            if measureStart == nil {
+                guard isInsideImage(point), let baseImage else {
+                    measureHoverPoint = nil
+                    measureCaliper = nil
+                    needsDisplay = true
+                    return
+                }
+                measureHoverPoint = point
+                if measureSampler == nil { measureSampler = PixelSampler(cgImage: baseImage) }
+                let px = min(max(0, Int(point.x.rounded(.down))), baseImage.width - 1)
+                let py = min(max(0, Int(point.y.rounded(.down))), baseImage.height - 1)
+                measureCaliper = measureSampler?.measure(atX: px, y: py)
+            } else {
+                measureEnd = point
+                measureCaliper = nil
+            }
             needsDisplay = true
         }
     }
@@ -559,6 +644,16 @@ extension AnnotationCanvas {
             watermarkDrag = nil
             watermarkDragOffset = .zero
             onChange?()
+            needsDisplay = true
+            return
+        }
+        if isMeasuring, let press = measurePressPoint {
+            if measurePressMoved {
+                measureEnd = imagePoint(convert(event.locationInWindow, from: nil))
+                finishMeasureInteraction()
+            }
+            measurePressPoint = nil
+            measurePressMoved = false
             needsDisplay = true
             return
         }

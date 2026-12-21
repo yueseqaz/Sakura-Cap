@@ -20,6 +20,7 @@ final class AnnotationEditorActions: NSObject {
     private(set) var isTranslationBusy = false
     private(set) var isUploadBusy = false
     private(set) var isAskAIBusy = false
+    private(set) var isRedactBusy = false
 
     init(canvas: AnnotationCanvas, suggestedName: String,
          renderImage: @escaping () -> CGImage?, onClose: @escaping () -> Void) {
@@ -68,7 +69,7 @@ final class AnnotationEditorActions: NSObject {
     @objc func measureTapped() {
         canvas.finishTextEditing()
         canvas.beginMeasure()
-        notify(L("点击两个点测量距离（像素）"), L("按 Esc 可取消"))
+        notify(L("移动鼠标自动测量元素宽高 · 点击两点测量间距"), L("支持像素 / CSS 坐标与颜色，按 Esc 取消"))
     }
 
     @objc func askAITapped() {
@@ -155,35 +156,34 @@ final class AnnotationEditorActions: NSObject {
         }
     }
 
-    /// 对框选区域识别文字并复制到剪贴板
+    /// 对框选区域识别文字：统一走结果展示策略（静默复制或双栏窗口）。
     private func recognizeOCR(_ image: CGImage) {
         guard !isOCRBusy else { return }
         isOCRBusy = true
         onChange?()
-        Toast.showLoading(title: L("正在识别文字…"), level: toastLevel)
-        Task { @MainActor in
-            defer {
-                isOCRBusy = false
-                onChange?()
+        let scale = max(canvas.pointScale, 1)
+        let logicalSize = CGSize(width: CGFloat(image.width) / scale,
+                                 height: CGFloat(image.height) / scale)
+        OCRResultPresenter.shared.recognizeAndPresent(
+            image: image,
+            level: toastLevel,
+            logicalSize: logicalSize,
+            screenSize: (canvas.window?.screen ?? NSScreen.main)?.frame.size,
+            isValid: { [weak self] in self?.isValid() ?? true },
+            notifyCopy: false,
+            beforePresent: { [weak self] in self?.preparePresentation() },
+            onEmpty: { [weak self] in
+                guard let self else { return }
+                Toast.show(title: L("未识别到文字"), detail: nil, level: self.toastLevel)
+            },
+            onFailure: { [weak self] error in
+                self?.showFailure(error)
+            },
+            onComplete: { [weak self] in
+                self?.isOCRBusy = false
+                self?.onChange?()
             }
-            let result = await OCR.recognize(image)
-            guard isValid() else {
-                Toast.dismiss()
-                return
-            }
-            switch result {
-            case .empty:
-                Toast.show(title: L("未识别到文字"), detail: nil, level: toastLevel)
-            case .failed(let error):
-                Toast.dismiss()
-                showFailure(error)
-            case .text(let text):
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                let preview = text.count > 15 ? String(text.prefix(15)) + "…" : text
-                Toast.showSuccess(title: L("识别成功，已复制到剪贴板"), detail: preview, level: toastLevel)
-            }
-        }
+        )
     }
 
     private func recognizeBarcode(_ image: CGImage) {
@@ -196,7 +196,7 @@ final class AnnotationEditorActions: NSObject {
                 isBarcodeBusy = false
                 onChange?()
             }
-            let codes = await Barcode.detect(image)
+            let codes = await Barcode.detectDetailed(image)
             guard isValid() else {
                 Toast.dismiss()
                 return
@@ -205,14 +205,19 @@ final class AnnotationEditorActions: NSObject {
                 Toast.show(title: L("未识别到二维码或条形码"), detail: nil, level: toastLevel)
                 return
             }
+            let payloads = codes.map(\.payload)
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(codes.joined(separator: "\n"), forType: .string)
-            if let link = codes.compactMap({ ScreenshotController.webURL(from: $0) }).first {
-                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: codes[0], actionTitle: L("打开"), style: .success) {
+            NSPasteboard.general.setString(payloads.joined(separator: "\n"), forType: .string)
+            if let link = payloads.compactMap({ Barcode.webURL(from: $0) }).first {
+                Toast.show(title: L("识别成功，已复制到剪贴板"), detail: payloads[0], actionTitle: L("打开"), style: .success) {
                     NSWorkspace.shared.open(link)
                 }
             } else {
-                Toast.showSuccess(title: L("识别成功，已复制到剪贴板"), detail: codes[0], level: toastLevel)
+                Toast.showSuccess(title: L("识别成功，已复制到剪贴板"), detail: payloads[0], level: toastLevel)
+            }
+            if codes.count > 1 || payloads.contains(where: { Barcode.parseWiFi($0) != nil }) {
+                OCRResultPresenter.shared.presentBarcodes(image: image, codes: codes,
+                                                          beforePresent: preparePresentation)
             }
         }
     }
@@ -227,20 +232,18 @@ final class AnnotationEditorActions: NSObject {
                 isTranslationBusy = false
                 onChange?()
             }
-            let result = await OCR.recognize(image)
+            let result = await OCR.recognizeLines(image)
             guard isValid() else {
                 Toast.dismiss()
                 return
             }
             switch result {
-            case .empty:
-                Toast.show(title: L("未识别到文字"), detail: nil, level: toastLevel)
-                return
-            case .failed(let error):
-                Toast.dismiss()
-                showFailure(error)
-                return
-            case .text(let original):
+            case .lines(let lines):
+                guard !lines.isEmpty else {
+                    Toast.show(title: L("未识别到文字"), detail: nil, level: toastLevel)
+                    return
+                }
+                let original = OCRTextFormatter.format(lines: lines, mode: AppSettings.shared.ocrLayout)
                 Toast.dismiss()
                 preparePresentation()
                 let model = TranslationPresenter.shared.present(original: original)
@@ -251,7 +254,52 @@ final class AnnotationEditorActions: NSObject {
                     model.error = error.localizedDescription
                 }
                 model.isLoading = false
+            case .failed(let error):
+                Toast.dismiss()
+                showFailure(error)
             }
+        }
+    }
+
+    /// 一键脱敏：识别当前选区（整图）的邮箱、手机号、银行卡、API Key，批量添加马赛克标注。
+    @objc func redactTapped() {
+        guard !isRedactBusy, let base = canvas.baseImage else { return }
+        let full = CGRect(x: 0, y: 0, width: base.width, height: base.height)
+        let bounds = (recognitionBounds() ?? full).integral.intersection(full)
+        guard bounds.width >= 4, bounds.height >= 4, let crop = base.cropping(to: bounds) else { return }
+        isRedactBusy = true
+        onChange?()
+        Toast.showLoading(title: L("正在查找敏感信息…"), level: toastLevel)
+        Task { @MainActor in
+            defer {
+                isRedactBusy = false
+                onChange?()
+            }
+            let regions = await OCRSensitiveDetector.detect(in: crop)
+            guard isValid() else {
+                Toast.dismiss()
+                return
+            }
+            guard !regions.isEmpty else {
+                Toast.show(title: L("未发现敏感信息"), detail: nil, level: toastLevel)
+                return
+            }
+            let rects = regions.compactMap { region -> CGRect? in
+                let x = bounds.minX + region.bounds.minX * CGFloat(crop.width)
+                let y = bounds.minY + region.bounds.minY * CGFloat(crop.height)
+                let width = region.bounds.width * CGFloat(crop.width)
+                let height = region.bounds.height * CGFloat(crop.height)
+                let padded = CGRect(x: x - 3, y: y - 3, width: width + 6, height: height + 6).intersection(full)
+                guard !padded.isNull, padded.width >= 4, padded.height >= 4 else { return nil }
+                return padded
+            }
+            guard !rects.isEmpty else {
+                Toast.show(title: L("未发现敏感信息"), detail: nil, level: toastLevel)
+                return
+            }
+            canvas.addMosaicRedactions(rects)
+            Toast.showSuccess(title: String(format: L("已脱敏 %d 处"), rects.count),
+                              detail: L("可撤销或继续调整"), level: toastLevel)
         }
     }
 

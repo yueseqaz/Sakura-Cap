@@ -172,7 +172,7 @@ final class ScreenAnnotationController: NSObject {
         redoButton = redo
         let delete = iconButton(.trash2, L("删除选中标注"), #selector(deleteTapped))
         deleteButton = delete
-        let measure = iconButton(.ruler, L("测量：点击两个点量距离（像素）"), #selector(measureTapped))
+        let measure = iconButton(.ruler, L("测量：移动测元素宽高，点击两点测间距"), #selector(measureTapped))
         measureButton = measure
         let clear = NSButton(title: L("清空"), target: self, action: #selector(clearTapped))
         clear.bezelStyle = .rounded

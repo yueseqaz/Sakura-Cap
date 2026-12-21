@@ -54,6 +54,9 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     private let fontSizeLabel = NSTextField(labelWithString: L("字号"))
     private let fontSizeSlider = NSSlider()
     private let fontSizeValue = NSTextField(labelWithString: "24")
+    private let sizePresetSegment = NSSegmentedControl()
+    private let arrowStyleLabel = NSTextField(labelWithString: L("样式"))
+    private let arrowStyleSegment = NSSegmentedControl()
     // 水印参数条分为内容与样式两行，适配短窗口及本地化文案。
     private let watermarkControls = NSStackView()
     private let watermarkTextField = NSTextField()
@@ -75,6 +78,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
     private let translateButton = HoverIconButton()
     private let askAIButton = HoverIconButton()
     private let uploadButton = HoverIconButton()
+    private let redactButton = NSButton(title: L("脱敏"), target: nil, action: nil)
     private let eyedropperButton = HoverIconButton()
     private let measureButton = HoverIconButton()
     private let watermarkButton = HoverIconButton()
@@ -153,6 +157,9 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         isReleasedWhenClosed = false
         sharingType = .readOnly
         canvas.baseImage = image
+        if source == .newCapture {
+            canvas.pointScale = max(1, screen?.backingScaleFactor ?? 1)
+        }
         canvas.onChange = { [weak self] in self?.refresh() }
         canvas.onRecognitionSelection = { [weak self] action, rect in
             self?.actions.recognize(action, in: rect)
@@ -258,7 +265,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         configure(eyedropperButton, icon: .pipette, action: #selector(eyedropperTapped))
         eyedropperButton.toolTip = L("吸管：点击图片取色并复制 HEX")
         configure(measureButton, icon: .ruler, action: #selector(measureTapped))
-        measureButton.toolTip = L("测量：点击两个点量距离（像素）")
+        measureButton.toolTip = L("测量：移动测元素宽高，点击两点测间距")
         configure(magnifierButton, icon: .scanSearch, action: #selector(magnifierTapped))
         magnifierButton.toolTip = L("放大镜：拖出圆形区域，将其中的图片放大 2 倍")
         zoomLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -364,6 +371,39 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         fontSizeSlider.action = #selector(fontSizeChanged(_:))
         fontSizeSlider.widthAnchor.constraint(equalToConstant: 110).isActive = true
         fontSizeValue.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        sizePresetSegment.segmentCount = 3
+        sizePresetSegment.trackingMode = .selectOne
+        sizePresetSegment.segmentStyle = .rounded
+        let sizePresetLabels = [L("小号"), L("中号"), L("大号")]
+        for (index, title) in sizePresetLabels.enumerated() {
+            sizePresetSegment.setLabel(title, forSegment: index)
+            sizePresetSegment.setWidth(42, forSegment: index)
+        }
+        sizePresetSegment.selectedSegment = -1
+        sizePresetSegment.target = self
+        sizePresetSegment.action = #selector(sizePresetChanged)
+        sizePresetSegment.setAccessibilityLabel(L("字号预设"))
+
+        arrowStyleSegment.segmentCount = ArrowStyle.allCases.count
+        arrowStyleSegment.trackingMode = .selectOne
+        arrowStyleSegment.segmentStyle = .rounded
+        for (index, style) in ArrowStyle.allCases.enumerated() {
+            arrowStyleSegment.setLabel(style.label, forSegment: index)
+            arrowStyleSegment.setWidth(44, forSegment: index)
+        }
+        arrowStyleSegment.selectedSegment = 0
+        arrowStyleSegment.target = self
+        arrowStyleSegment.action = #selector(arrowStyleChanged)
+
+        redactButton.image = LucideIcon.shieldCheck.image(size: 13, accessibilityDescription: L("脱敏"))
+        redactButton.imagePosition = .imageLeading
+        redactButton.bezelStyle = .rounded
+        redactButton.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        SettingsAppearance.styleToolbarButton(redactButton)
+        redactButton.target = self
+        redactButton.action = #selector(redactTapped)
+        redactButton.toolTip = L("一键脱敏敏感信息（邮箱、手机号、银行卡、API Key）")
+        redactButton.setAccessibilityLabel(L("脱敏"))
 
         watermarkTextField.placeholderString = L("输入水印文字")
         watermarkTextField.target = self
@@ -416,7 +456,9 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
                                         shapeFillSegment,
                                         mosaicLabel, mosaicSegment, mosaicStrengthLabel,
                                         mosaicStrengthSlider, mosaicStrengthValue,
-                                        fontSizeLabel, fontSizeSlider, fontSizeValue,
+                                        redactButton,
+                                        fontSizeLabel, sizePresetSegment, fontSizeSlider, fontSizeValue,
+                                        arrowStyleLabel, arrowStyleSegment,
                                         widthLabel, widthSlider, widthValue])
         stack.orientation = .horizontal
         stack.spacing = 6
@@ -529,10 +571,12 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         let propertyTool = canvas.selectedAnnotation?.tool ?? canvas.tool
         let showMosaic = !showWatermark && propertyTool == .mosaic
         let showText = !showWatermark && (canvas.tool == .text || canvas.selectedAnnotation?.tool == .text)
+        let showNumber = !showWatermark && propertyTool == .number
+        let showArrow = !showWatermark && propertyTool == .arrow
         let showShape = !showWatermark && (propertyTool == .rectangle || propertyTool == .ellipse)
         // 填充态没有描边，粗细滑块在这种情况下没有意义，直接隐藏而不是留一个失效的控件
         let shapeFilledNow = showShape && (canvas.selectedAnnotation?.isFilled ?? canvas.shapeFilled)
-        let showWidth = !showWatermark && !showMosaic && !showText && !shapeFilledNow
+        let showWidth = !showWatermark && !showMosaic && !showText && !showNumber && !shapeFilledNow
             && (propertyTool == .pen || propertyTool == .arrow
                 || propertyTool == .rectangle || propertyTool == .ellipse)
         shapeFillSegment.isHidden = !showShape
@@ -545,13 +589,31 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         mosaicStrengthLabel.isHidden = !showMosaic
         mosaicStrengthSlider.isHidden = !showMosaic
         mosaicStrengthValue.isHidden = !showMosaic
+        redactButton.isHidden = !showMosaic
+        redactButton.isEnabled = !actions.isRedactBusy
         // 马赛克与填充图形不需要线宽；粗细只对画笔/箭头/未填充的矩形/椭圆出现
         widthLabel.isHidden = !showWidth
         widthSlider.isHidden = !showWidth
         widthValue.isHidden = !showWidth
-        fontSizeLabel.isHidden = !showText
-        fontSizeSlider.isHidden = !showText
-        fontSizeValue.isHidden = !showText
+        let showSize = showText || showNumber
+        fontSizeLabel.stringValue = showNumber ? L("大小") : L("字号")
+        fontSizeLabel.isHidden = !showSize
+        fontSizeSlider.isHidden = !showSize
+        fontSizeValue.isHidden = !showSize
+        sizePresetSegment.isHidden = !showSize
+        arrowStyleLabel.isHidden = !showArrow
+        arrowStyleSegment.isHidden = !showArrow
+        if showSize {
+            let range = showNumber ? AnnotationCanvas.numberSizeRange : 12...112
+            fontSizeSlider.minValue = Double(range.lowerBound)
+            fontSizeSlider.maxValue = Double(range.upperBound)
+            let current = showNumber ? canvas.currentNumberSize : canvas.currentTextFontSize
+            let presets = showNumber ? AnnotationCanvas.numberSizePresets : AnnotationCanvas.textFontSizePresets
+            sizePresetSegment.selectedSegment = presets.indices.first { abs(presets[$0] - current) < 0.5 } ?? -1
+        }
+        if showArrow {
+            arrowStyleSegment.selectedSegment = canvas.currentArrowStyle.rawValue
+        }
         watermarkControls.isHidden = !showWatermark
         watermarkMode.isHidden = !showWatermark
         watermarkTextField.isHidden = !showWatermark
@@ -573,7 +635,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
             sizeSlider.doubleValue = watermark.fontSize
             sizeValue.stringValue = "\(Int(watermark.fontSize.rounded()))"
         }
-        let needsOptions = showWatermark || showShape || showMosaic || showWidth || showText
+        let needsOptions = showWatermark || showShape || showMosaic || showWidth || showText || showNumber || showArrow
         let targetOptionsHeight: CGFloat = showWatermark ? 76 : (needsOptions ? 44 : 0)
         if optionsRowHeightConstraint?.constant != targetOptionsHeight {
             if isVisible && !Motion.reduceMotion {
@@ -595,9 +657,11 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
                 optionsBar.isHidden = !needsOptions
             }
         }
-        let fontSize = canvas.currentTextFontSize
-        fontSizeSlider.doubleValue = fontSize
-        fontSizeValue.stringValue = "\(Int(fontSize.rounded()))"
+        let fontSize = showNumber ? canvas.currentNumberSize : canvas.currentTextFontSize
+        if showNumber || showText {
+            fontSizeSlider.doubleValue = fontSize
+            fontSizeValue.stringValue = "\(Int(fontSize.rounded()))"
+        }
         let strength = canvas.currentMosaicStrength
         mosaicStrengthSlider.doubleValue = Double(strength)
         mosaicStrengthValue.stringValue = "\(Int(strength.rounded()))"
@@ -643,7 +707,28 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         // 不再吸附到固定档位：拖动即为连续字号，避免手感发涩
         let value = CGFloat(sender.doubleValue.rounded())
         fontSizeValue.stringValue = "\(Int(value))"
-        canvas.applyTextFontSize(value)
+        if (canvas.selectedAnnotation?.tool ?? canvas.tool) == .number {
+            canvas.applyNumberSize(value)
+            let presets = AnnotationCanvas.numberSizePresets
+            sizePresetSegment.selectedSegment = presets.indices.first { abs(presets[$0] - value) < 0.5 } ?? -1
+        } else {
+            canvas.applyTextFontSize(value)
+            let presets = AnnotationCanvas.textFontSizePresets
+            sizePresetSegment.selectedSegment = presets.indices.first { abs(presets[$0] - value) < 0.5 } ?? -1
+        }
+    }
+    @objc private func sizePresetChanged() {
+        let number = (canvas.selectedAnnotation?.tool ?? canvas.tool) == .number
+        let presets = number ? AnnotationCanvas.numberSizePresets : AnnotationCanvas.textFontSizePresets
+        guard presets.indices.contains(sizePresetSegment.selectedSegment) else { return }
+        let value = presets[sizePresetSegment.selectedSegment]
+        fontSizeSlider.doubleValue = value
+        fontSizeValue.stringValue = "\(Int(value.rounded()))"
+        if number { canvas.applyNumberSize(value) } else { canvas.applyTextFontSize(value) }
+    }
+    @objc private func arrowStyleChanged() {
+        guard let style = ArrowStyle(rawValue: arrowStyleSegment.selectedSegment) else { return }
+        canvas.applyArrowStyle(style)
     }
     @objc private func deleteTapped() { canvas.deleteSelected(); refresh() }
     @objc private func clearTapped() { canvas.clearAll(); refresh() }
@@ -738,6 +823,7 @@ final class AnnotationEditorWindow: NSWindow, NSTextFieldDelegate, NSWindowDeleg
         refresh()
     }
     @objc private func uploadTapped() { actions.uploadTapped() }
+    @objc private func redactTapped() { actions.redactTapped() }
     @objc private func undoTapped() { actions.undoTapped() }
     @objc private func redoTapped() { actions.redoTapped() }
     @objc private func saveTapped() { actions.saveTapped() }

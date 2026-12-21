@@ -429,7 +429,7 @@ enum InlineScreenshotChecks {
         await refresh("sampling a color")
         check(!canvas.isPickingColor && NSPasteboard.general.string(forType: .string)?.hasPrefix("#") == true,
               "Eyedropper completes and copies HEX without leaving the session")
-        tap("测量：点击两个点量距离（像素）")
+        tap("测量：移动测元素宽高，点击两点测间距")
         for point in [CGPoint(x: 110, y: 100), CGPoint(x: 180, y: 140)] {
             canvas.mouseDown(with: event(.leftMouseDown, point, in: canvas))
             canvas.mouseUp(with: event(.leftMouseUp, point, in: canvas))
@@ -499,7 +499,7 @@ enum InlineScreenshotChecks {
         check(canvas.recognitionAction == nil, "Independent editor can cancel OCR selection")
         let magnifier = buttons.first { $0.toolTip == L("放大镜：拖出圆形区域，将其中的图片放大 2 倍") }!
         let eyedropper = buttons.first { $0.toolTip == L("吸管：点击图片取色并复制 HEX") }!
-        let measure = buttons.first { $0.toolTip == L("测量：点击两个点量距离（像素）") }!
+        let measure = buttons.first { $0.toolTip == L("测量：移动测元素宽高，点击两点测间距") }!
         magnifier.sendAction(magnifier.action!, to: magnifier.target)
         eyedropper.sendAction(eyedropper.action!, to: eyedropper.target)
         check(canvas.isPickingColor && canvas.tool != .magnifier,
@@ -638,7 +638,7 @@ enum InlineScreenshotChecks {
                                      characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
         check(controller.handleKeyDown(escape) == nil, "The session consumes transient Escape commands")
         check(!view.canvas.isPickingColor && controller.isActive, "Escape cancels a transient operation before closing the session")
-        let measure = controls.compactMap { $0 as? NSButton }.first { $0.toolTip == L("测量：点击两个点量距离（像素）") }!
+        let measure = controls.compactMap { $0 as? NSButton }.first { $0.toolTip == L("测量：移动测元素宽高，点击两点测间距") }!
         view.canvas.tool = .magnifier
         measure.sendAction(measure.action!, to: measure.target)
         check(view.canvas.isMeasuring && view.canvas.tool != .magnifier,

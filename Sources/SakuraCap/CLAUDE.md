@@ -14,7 +14,7 @@ members:
   KeyDisplay/: 键盘事件采样与按键覆盖层。
   Main/: 应用生命周期与采集意图路由。
   Model/: 持久设置、显示器信息与录制配置。
-  OCR/: Vision 文字识别与条码识别。
+  OCR/: Vision 文字识别、预处理、条码/Wi-Fi 解析、双栏结果窗口与自动脱敏。
   Platform/: 系统权限、显示器、快捷键与窗口呈现。
   Screenshot/: 单帧截图、原地标注与滚动截图。
   Support/: 核心库桥接、翻译、上传与系统集成。

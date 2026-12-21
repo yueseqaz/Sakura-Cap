@@ -2,6 +2,8 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
+private let measureCaliperCoral = NSColor(calibratedRed: 0.965, green: 0.255, blue: 0.376, alpha: 1)
+
 extension AnnotationCanvas {
     override func draw(_ dirtyRect: NSRect) {
         if showsBaseImage, let baseImage {
@@ -25,6 +27,7 @@ extension AnnotationCanvas {
         if let cropRect, tool == .crop { drawCropOverlay(cropRect) }
         if recognitionAction != nil { drawOCRSelection() }
         if let a = measureStart, let b = measureEnd { drawMeasure(from: a, to: b) }
+        if isMeasuring, measureStart == nil, measureCaliper != nil { drawPixelCaliper() }
         if isPickingColor { drawColorPickOverlay() }
     }
 
@@ -43,7 +46,8 @@ extension AnnotationCanvas {
         case .arrow:
             guard annotation.points.count >= 2 else { return }
             drawArrow(from: viewPoint(annotation.points[0]), to: viewPoint(annotation.points[1]),
-                      color: annotation.color, lineWidth: annotation.lineWidth)
+                      color: annotation.color, lineWidth: annotation.lineWidth,
+                      style: annotation.arrowStyle)
         case .rectangle, .ellipse:
             guard annotation.points.count >= 2 else { return }
             let a = viewPoint(annotation.points[0]), b = viewPoint(annotation.points[1])
@@ -96,7 +100,8 @@ extension AnnotationCanvas {
             NSGraphicsContext.restoreGraphicsState()
         case .number:
             guard let point = annotation.points.first else { return }
-            drawNumber(annotation.text, at: viewPoint(point), color: annotation.color)
+            drawNumber(annotation.text, at: viewPoint(point), color: annotation.color,
+                       diameter: (annotation.numberSize ?? 36) * displayScale)
         case .mosaic:
             drawMosaic(annotation)
         case .magnifier:
@@ -106,7 +111,8 @@ extension AnnotationCanvas {
         }
     }
 
-    private func drawArrow(from start: CGPoint, to end: CGPoint, color: NSColor, lineWidth: CGFloat) {
+    private func drawArrow(from start: CGPoint, to end: CGPoint, color: NSColor, lineWidth: CGFloat,
+                           style: ArrowStyle) {
         let path = NSBezierPath()
         path.lineWidth = lineWidth
         path.lineCapStyle = .round
@@ -114,6 +120,7 @@ extension AnnotationCanvas {
         path.line(to: end)
         color.setStroke()
         path.stroke()
+        guard style == .arrow else { return }
 
         let angle = atan2(end.y - start.y, end.x - start.x)
         let length = max(14, lineWidth * 5)
@@ -128,14 +135,14 @@ extension AnnotationCanvas {
         head.stroke()
     }
 
-    private func drawNumber(_ text: String, at point: CGPoint, color: NSColor) {
-        let radius: CGFloat = 18
+    private func drawNumber(_ text: String, at point: CGPoint, color: NSColor, diameter: CGFloat) {
+        let radius = max(4, diameter / 2)
         let circle = NSBezierPath(ovalIn: NSRect(x: point.x - radius, y: point.y - radius,
                                                  width: radius * 2, height: radius * 2))
         color.setFill()
         circle.fill()
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 20, weight: .bold),
+            .font: NSFont.systemFont(ofSize: max(7, diameter * 0.54), weight: .bold),
             .foregroundColor: NSColor.white,
         ]
         let string = NSAttributedString(string: text, attributes: attributes)
@@ -236,49 +243,232 @@ extension AnnotationCanvas {
 
     private func drawMeasure(from a: CGPoint, to b: CGPoint) {
         let pa = viewPoint(a), pb = viewPoint(b)
-        let line = NSBezierPath()
-        line.move(to: pa)
-        line.line(to: pb)
-        line.lineWidth = 2
-        line.lineCapStyle = .round
-        NSColor.controlAccentColor.setStroke()
-        line.stroke()
+        let coral = measureCaliperCoral
+        let halo = NSColor.black.withAlphaComponent(0.55)
+        let dxVector = pb.x - pa.x
+        let dyVector = pb.y - pa.y
+        let length = hypot(dxVector, dyVector)
 
-        for p in [pa, pb] {
-            let dot = NSBezierPath(ovalIn: NSRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
-            NSColor.white.setFill()
-            dot.fill()
-            NSColor.controlAccentColor.setStroke()
-            dot.lineWidth = 2
-            dot.stroke()
+        // 前端间距辅助虚线：把斜向距离拆成水平/垂直腿，直观看到 Δx / Δy
+        if abs(dxVector) > 2, abs(dyVector) > 2 {
+            let corner = CGPoint(x: pb.x, y: pa.y)
+            let guide = NSBezierPath()
+            guide.move(to: pa)
+            guide.line(to: corner)
+            guide.line(to: pb)
+            guide.lineWidth = 1
+            guide.setLineDash([4, 3], count: 2, phase: 0)
+            coral.withAlphaComponent(0.48).setStroke()
+            guide.stroke()
         }
+
+        // 两点测距复用卡尺视觉：珊瑚红线 + 暗描边 + 两端垂直端帽
+        let ruler = NSBezierPath()
+        ruler.move(to: pa)
+        ruler.line(to: pb)
+        if length > 0.01 {
+            let nx = -dyVector / length
+            let ny = dxVector / length
+            let capHalf: CGFloat = 7
+            for p in [pa, pb] {
+                ruler.move(to: CGPoint(x: p.x - nx * capHalf, y: p.y - ny * capHalf))
+                ruler.line(to: CGPoint(x: p.x + nx * capHalf, y: p.y + ny * capHalf))
+            }
+        }
+        ruler.lineCapStyle = .butt
+        halo.setStroke()
+        ruler.lineWidth = 3.2
+        ruler.stroke()
+        coral.setStroke()
+        ruler.lineWidth = 1.6
+        ruler.stroke()
 
         let dx = Int((abs(b.x - a.x) * measurementScale).rounded())
         let dy = Int((abs(b.y - a.y) * measurementScale).rounded())
         let distance = Int((hypot(b.x - a.x, b.y - a.y) * measurementScale).rounded())
-        let mainAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.white,
-        ]
+        let cssScale = measurementCSSScale
+        let usesCSS = cssScale > 1.01
         let subAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.8),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.86),
         ]
-        let main = NSAttributedString(string: "\(distance) px", attributes: mainAttrs)
+        let cssAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            .foregroundColor: coral.blended(withFraction: 0.35, of: .white) ?? coral,
+        ]
+        let distanceText = "\(distance) px"
+        let mainBadgeSize = caliperBadgeSize(distanceText)
         let sub = NSAttributedString(string: "Δx \(dx)  Δy \(dy)", attributes: subAttrs)
-        let mainSize = main.size(), subSize = sub.size()
-        let pad: CGFloat = 7
-        let boxW = max(mainSize.width, subSize.width) + pad * 2
-        let boxH = mainSize.height + subSize.height + pad * 1.4
+        let css = usesCSS
+            ? NSAttributedString(string: "CSS Δx \(measureValueString(CGFloat(dx) / cssScale))  Δy \(measureValueString(CGFloat(dy) / cssScale))  ·  \(measureValueString(CGFloat(distance) / cssScale)) px", attributes: cssAttrs)
+            : nil
+        let subSize = sub.size(), cssSize = css?.size() ?? .zero
+        let pad: CGFloat = 6
+        let boxW = max(mainBadgeSize.width, max(subSize.width, cssSize.width)) + pad * 2
+        let boxH = mainBadgeSize.height + 4 + subSize.height + (css == nil ? 0 : cssSize.height) + pad * 1.4
         let mid = NSPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2)
-        var box = NSRect(x: mid.x + 12, y: mid.y - boxH / 2, width: boxW, height: boxH)
-        if box.maxX > bounds.maxX - 4 { box.origin.x = mid.x - 12 - boxW }
+        var box = NSRect(x: mid.x + 14, y: mid.y - boxH / 2, width: boxW, height: boxH)
+        if box.maxX > bounds.maxX - 4 { box.origin.x = mid.x - 14 - boxW }
         if box.minY < 4 { box.origin.y = 4 }
         if box.maxY > bounds.maxY - 4 { box.origin.y = bounds.maxY - 4 - boxH }
         NSColor.black.withAlphaComponent(0.78).setFill()
-        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
-        main.draw(at: NSPoint(x: box.minX + pad, y: box.minY + pad * 0.7))
-        sub.draw(at: NSPoint(x: box.minX + pad, y: box.minY + pad * 0.7 + mainSize.height))
+        let boxPath = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
+        boxPath.fill()
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        boxPath.lineWidth = 0.75
+        boxPath.stroke()
+        let badgeTop = box.minY + pad * 0.7
+        drawCaliperBadge(rect: NSRect(x: box.minX + pad, y: badgeTop,
+                                      width: mainBadgeSize.width, height: mainBadgeSize.height),
+                         text: distanceText, background: coral)
+        let subTop = badgeTop + mainBadgeSize.height + 4
+        sub.draw(at: NSPoint(x: box.minX + pad, y: subTop))
+        css?.draw(at: NSPoint(x: box.minX + pad, y: subTop + subSize.height))
+    }
+
+    private func measureValueString(_ value: CGFloat) -> String {
+        if abs(value - value.rounded()) < 0.05 { return "\(Int(value.rounded()))" }
+        return String(format: "%.1f", value)
+    }
+
+    /// MSnip 式四向像素卡尺：沿光标向左右上下扫描色差边界，显示精确宽高；额外提供坐标与颜色供前端开发对照。
+    private func drawPixelCaliper() {
+        guard let m = measureCaliper, let sampler = measureSampler else { return }
+        let scale = max(displayScale, 0.01)
+        let origin = displayOrigin
+        let cx = origin.x + (CGFloat(m.originX) + 0.5) * scale
+        let cy = origin.y + (CGFloat(m.originY) + 0.5) * scale
+        let leftX = origin.x + CGFloat(m.leftPx) * scale
+        let rightX = origin.x + CGFloat(m.rightPx + 1) * scale
+        let topY = origin.y + CGFloat(m.topPx) * scale
+        let bottomY = origin.y + CGFloat(m.bottomPx + 1) * scale
+        let rectW = rightX - leftX
+        let rectH = bottomY - topY
+        let coral = measureCaliperCoral
+
+        if m.hitLeft, m.hitRight, m.hitTop, m.hitBottom, rectW >= 4, rectH >= 4,
+           rectW < bounds.width * 0.95 || rectH < bounds.height * 0.95 {
+            let box = NSRect(x: leftX, y: topY, width: rectW, height: rectH)
+            coral.withAlphaComponent(0.06).setFill()
+            NSBezierPath(rect: box).fill()
+            let outline = NSBezierPath(rect: box.insetBy(dx: 0.5, dy: 0.5))
+            outline.lineWidth = 1
+            outline.setLineDash([3, 3], count: 2, phase: 0)
+            coral.withAlphaComponent(0.36).setStroke()
+            outline.stroke()
+        }
+
+        let capHalf: CGFloat = 4.5
+        func drawRays(color: NSColor, width: CGFloat) {
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: leftX, y: cy))
+            path.line(to: CGPoint(x: rightX, y: cy))
+            if m.hitLeft {
+                path.move(to: CGPoint(x: leftX + 0.5, y: cy - capHalf))
+                path.line(to: CGPoint(x: leftX + 0.5, y: cy + capHalf))
+            }
+            if m.hitRight {
+                path.move(to: CGPoint(x: rightX - 0.5, y: cy - capHalf))
+                path.line(to: CGPoint(x: rightX - 0.5, y: cy + capHalf))
+            }
+            path.move(to: CGPoint(x: cx, y: topY))
+            path.line(to: CGPoint(x: cx, y: bottomY))
+            if m.hitTop {
+                path.move(to: CGPoint(x: cx - capHalf, y: topY + 0.5))
+                path.line(to: CGPoint(x: cx + capHalf, y: topY + 0.5))
+            }
+            if m.hitBottom {
+                path.move(to: CGPoint(x: cx - capHalf, y: bottomY - 0.5))
+                path.line(to: CGPoint(x: cx + capHalf, y: bottomY - 0.5))
+            }
+            color.setStroke()
+            path.lineWidth = width
+            path.stroke()
+        }
+        drawRays(color: NSColor.black.withAlphaComponent(0.55), width: 2.5)
+        drawRays(color: coral, width: 1.2)
+
+        let hText = "\(m.widthPx) px"
+        let vText = "\(m.heightPx) px"
+        let hSize = caliperBadgeSize(hText)
+        let vSize = caliperBadgeSize(vText)
+        let leftSegW = cx - leftX
+        let rightSegW = rightX - cx
+        let hAnchorX: CGFloat = (leftSegW >= rightSegW)
+            ? (leftSegW >= hSize.width + 12 ? (leftX + leftSegW * 0.5) : (leftX + rectW * 0.5))
+            : (rightSegW >= hSize.width + 12 ? (cx + rightSegW * 0.5) : (leftX + rectW * 0.5))
+        let hY = (cy - hSize.height - 6 >= 8) ? (cy - hSize.height - 6) : (cy + 7)
+        let hRect = NSRect(x: round(min(max(8, hAnchorX - hSize.width * 0.5), bounds.width - hSize.width - 8)),
+                           y: round(min(max(8, hY), bounds.height - hSize.height - 8)),
+                           width: hSize.width, height: hSize.height)
+        let topSegH = cy - topY
+        let bottomSegH = bottomY - cy
+        let vAnchorY: CGFloat = (topSegH >= bottomSegH)
+            ? (topSegH >= vSize.height + 12 ? (topY + topSegH * 0.5) : (topY + rectH * 0.5))
+            : (bottomSegH >= vSize.height + 12 ? (cy + bottomSegH * 0.5) : (topY + rectH * 0.5))
+        let vX = (cx + 8 + vSize.width <= bounds.width - 8) ? (cx + 8) : (cx - vSize.width - 8)
+        var vRect = NSRect(x: round(min(max(8, vX), bounds.width - vSize.width - 8)),
+                           y: round(min(max(8, vAnchorY - vSize.height * 0.5), bounds.height - vSize.height - 8)),
+                           width: vSize.width, height: vSize.height)
+        if vRect.intersects(hRect.insetBy(dx: -4, dy: -4)) {
+            let shiftedY = (cy + 10 + vSize.height <= bounds.height - 8) ? (cy + 10) : max(8, hRect.minY - vSize.height - 6)
+            vRect.origin.y = round(shiftedY)
+        }
+        drawCaliperBadge(rect: hRect, text: hText, background: coral)
+        drawCaliperBadge(rect: vRect, text: vText, background: coral)
+
+        // 前端开发辅助信息胶囊：取样颜色 HEX、原图坐标，Retina 下同时给出 CSS 逻辑尺寸/坐标。
+        let hex = sampler.hexString(px: m.originX, py: m.originY)
+        let line1Text = "\(hex)   x \(m.originX), y \(m.originY)"
+        let cssScale = measurementCSSScale
+        let line2Text: String? = cssScale > 1.01
+            ? "CSS \(measureValueString(CGFloat(m.widthPx) / cssScale)) × \(measureValueString(CGFloat(m.heightPx) / cssScale)) px · x \(measureValueString(CGFloat(m.originX) / cssScale)), y \(measureValueString(CGFloat(m.originY) / cssScale))"
+            : nil
+        let infoAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ]
+        let cssAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            .foregroundColor: coral.blended(withFraction: 0.35, of: .white) ?? coral,
+        ]
+        let line1 = NSAttributedString(string: line1Text, attributes: infoAttrs)
+        let line2 = line2Text.map { NSAttributedString(string: $0, attributes: cssAttrs) }
+        let line1Size = line1.size(), line2Size = line2?.size() ?? .zero
+        let padX: CGFloat = 8, padY: CGFloat = 5
+        let infoW = max(line1Size.width, line2Size.width) + padX * 2
+        let infoH = line1Size.height + (line2 == nil ? 0 : line2Size.height) + padY * 2
+        var info = NSRect(x: cx + 14, y: cy + 16, width: infoW, height: infoH)
+        if info.maxX > bounds.maxX - 8 { info.origin.x = cx - 14 - infoW }
+        if info.maxY > bounds.maxY - 8 { info.origin.y = cy - 16 - infoH }
+        if info.minX < 8 { info.origin.x = 8 }
+        if info.minY < 8 { info.origin.y = 8 }
+        NSColor.black.withAlphaComponent(0.78).setFill()
+        let infoPath = NSBezierPath(roundedRect: info, xRadius: 6, yRadius: 6)
+        infoPath.fill()
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        infoPath.lineWidth = 0.75
+        infoPath.stroke()
+        line1.draw(at: NSPoint(x: info.minX + padX, y: info.minY + padY))
+        line2?.draw(at: NSPoint(x: info.minX + padX, y: info.minY + padY + line1Size.height))
+    }
+
+    private static let caliperBadgeAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+        .foregroundColor: NSColor.white,
+    ]
+
+    private func caliperBadgeSize(_ text: String) -> CGSize {
+        let size = (text as NSString).size(withAttributes: Self.caliperBadgeAttrs)
+        return CGSize(width: ceil(size.width + 12), height: 19)
+    }
+
+    private func drawCaliperBadge(rect: NSRect, text: String, background: NSColor) {
+        background.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+        let size = (text as NSString).size(withAttributes: Self.caliperBadgeAttrs)
+        (text as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                                withAttributes: Self.caliperBadgeAttrs)
     }
 
     private func drawOCRSelection() {

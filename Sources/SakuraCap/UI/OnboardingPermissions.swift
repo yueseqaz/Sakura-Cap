@@ -28,7 +28,7 @@ final class OnboardingPermissionCenter: ObservableObject {
             case .screenRecording: return L("录制屏幕、截图与滚动长截图需要。")
             case .microphone: return L("录制麦克风声音需要。")
             case .inputMonitoring: return L("鼠标点击标记与键盘按键显示需要。")
-            case .accessibility: return L("长截图自动滚动需要。")
+            case .accessibility: return L("长截图自动滚动与划词翻译需要。")
             case .camera: return L("摄像头画中画需要。")
             }
         }

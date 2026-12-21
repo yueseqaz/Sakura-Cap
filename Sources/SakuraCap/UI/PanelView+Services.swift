@@ -90,7 +90,7 @@ extension PanelView {
             group("翻译偏好") {
                 settingRow("原文语言") {
                     Picker("原文语言", selection: $settings.translateSourceLang) {
-                        ForEach(TranslateLanguage.allCases) { l in Text(l.label).tag(l.rawValue) }
+                        ForEach(TranslateLanguage.allCases.filter { $0 != .mutual }) { l in Text(l.label).tag(l.rawValue) }
                     }.labelsHidden().frame(width: pickerWidth)
                 }
                 settingRow("译文语言") {

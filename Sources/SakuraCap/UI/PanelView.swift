@@ -27,6 +27,7 @@ struct PanelView: View {
     @StateObject private var help = SettingsHelpState()
     @StateObject var ui = PanelUIState()
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private enum Section: String, CaseIterable, Identifiable {
         case record, assist, hotkeys, translate, tts, imageHost, permissions, general, about
@@ -116,7 +117,7 @@ struct PanelView: View {
             .animation(Motion.standard(reduceMotion), value: settings.imageHostProvider)
             .animation(Motion.standard(reduceMotion), value: settings.dndDuringRecording)
         }
-        .background(SettingsAppearance.color(SettingsAppearance.canvas))
+        .background(GlassSurfaceBackground(role: .window, cornerRadius: 0))
         .foregroundStyle(SettingsAppearance.color(SettingsAppearance.text))
         .font(SettingsAppearance.bodyFont)
         .tint(SettingsAppearance.color(SettingsAppearance.accent))
@@ -175,7 +176,13 @@ struct PanelView: View {
         .padding(.bottom, 12)
         .frame(width: 168)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(SettingsAppearance.color(SettingsAppearance.sidebar))
+        .background(SettingsAppearance.color(SettingsAppearance.sidebar)
+            .opacity(glassBackgroundActive ? 0.62 : 1))
+    }
+
+    /// 玻璃背板生效时侧栏保留半透明层次；经典模式或降低透明度时保持实色。
+    private var glassBackgroundActive: Bool {
+        !reduceTransparency && settings.interfaceMaterial.usesGlass
     }
 
     private var header: some View {
@@ -310,7 +317,42 @@ struct PanelView: View {
     // MARK: - 辅助
 
     private var assistSection: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let _ = viewModel.permissionRefreshToken
+        return VStack(alignment: .leading, spacing: 24) {
+            group("划词翻译") {
+                Toggle("选中文字后显示悬浮译标", isOn: $settings.selectionTranslateEnabled)
+                footnote("选中文字后在光标旁浮出译标，点击即可用当前翻译服务翻译并在窗口内回填；快捷键可在「快捷键」页绑定。")
+                if settings.selectionTranslateEnabled && !PermissionCenter.axAccessibilityGranted() {
+                    HStack(alignment: .center, spacing: 8) {
+                        Label(L("划词翻译需要「辅助功能」权限"), lucideIcon: .shieldCheck, iconSize: 13)
+                            .font(SettingsAppearance.detailFont)
+                            .foregroundStyle(SettingsAppearance.color(SettingsAppearance.warning))
+                        Spacer(minLength: 0)
+                        Button(L("授权…")) { PermissionCenter.authorizeAccessibility() }
+                    }
+                }
+            }
+            group("文字识别") {
+                settingRow("结果展示") {
+                    Picker("结果展示", selection: $settings.ocrPresentation) {
+                        ForEach(OCRPresentationMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: pickerWidth)
+                }
+                settingRow("文字排版") {
+                    Picker("文字排版", selection: $settings.ocrLayout) {
+                        ForEach(OCR.LayoutMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: pickerWidth)
+                }
+                footnote("自动：小图静默复制，多行、大图或表格打开双栏窗口；按住 Option 触发可临时切换；静默等待时可点「改看双栏」。结果窗口左侧可直接选中图片文字，右侧可编辑、复制、翻译并按表格复制 Markdown/TSV。")
+            }
             group("鼠标点击标记") {
                 Toggle("显示点击标记", isOn: $settings.clickIndicatorEnabled)
                 if settings.clickIndicatorEnabled {
@@ -383,8 +425,7 @@ struct PanelView: View {
         }
     }
 
-    /// 原地标注没有独立的「整屏截图」动作（整屏是选区手势），
-    /// 所以只在独立窗口模式下展示「全屏截图」快捷键。
+    /// 快捷键列表覆盖全部动作，包括单独的「全屏截图」入口。
     private var hotkeyActions: [HotKeyAction] {
         HotKeyAction.allCases
     }
@@ -526,7 +567,7 @@ struct PanelView: View {
                               detail: L("点击标记与按键显示"), action: { PermissionCenter.openInputMonitoringSettings() })
                 rule
                 permissionRow(name: L("辅助功能"), granted: PermissionCenter.accessibilityGranted(),
-                              detail: L("长截图自动滚动"), requestsAccess: true,
+                              detail: L("长截图自动滚动、划词翻译"), requestsAccess: true,
                               action: { PermissionCenter.authorizeAccessibility() })
                 rule
                 permissionRow(name: L("摄像头"), state: PermissionCenter.cameraAccess,
@@ -622,6 +663,18 @@ struct PanelView: View {
                     .font(SettingsAppearance.detailFont)
                     .foregroundStyle(SettingsAppearance.color(SettingsAppearance.secondary))
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            group("界面材质") {
+                settingRow("界面材质") {
+                    Picker("界面材质", selection: $settings.interfaceMaterial) {
+                        ForEach(InterfaceMaterial.allCases) { material in
+                            Text(material.label).tag(material)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                footnote("玻璃材质用于悬浮条、设置与翻译窗口；系统开启「降低透明度」时自动回退为经典实色。")
             }
             group("文件命名") {
                 settingRow("文件名格式") {

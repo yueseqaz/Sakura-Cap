@@ -31,6 +31,10 @@ final class RecordingHUDController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.targetChanged() }
             .store(in: &cancellables)
+        controller.$sessionFormat
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.targetChanged() }
+            .store(in: &cancellables)
         controller.$preferredDisplayID
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.targetChanged() }
@@ -227,16 +231,22 @@ private struct RecordingHUDView: View {
                 Circle().fill(Color.green).frame(width: 7, height: 7)
                 Text(L("准备就绪")).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(HUDChrome.primaryText)
-                if settings.allDisplaysParallel {
-                    Text(L("所有显示器")).font(.system(size: 11, weight: .medium))
+                if controller.sessionFormat == .gif {
+                    Text(L("选区录制 GIF")).font(.system(size: 11, weight: .medium))
                         .foregroundStyle(HUDChrome.secondaryText)
+                } else {
+                    if settings.allDisplaysParallel {
+                        Text(L("所有显示器")).font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(HUDChrome.secondaryText)
+                    }
+                    Spacer(minLength: 4)
+                    recordingModeSelector
+                    Rectangle().fill(HUDChrome.divider).frame(width: 1, height: 16)
+                    inputToggles
+                    fpsPicker
+                    resolutionPicker
                 }
                 Spacer(minLength: 4)
-                recordingModeSelector
-                Rectangle().fill(HUDChrome.divider).frame(width: 1, height: 16)
-                inputToggles
-                fpsPicker
-                resolutionPicker
                 HUDPillButton(title: L("取消"), icon: .x, style: .secondary) { controller.cancelArmed() }
                 HUDPillButton(title: L("开始录制"), icon: .play, style: .accentBlue, isDisabled: !controller.targetChosen) { controller.start() }
             case .preparing, .countdown:
@@ -262,12 +272,7 @@ private struct RecordingHUDView: View {
         .padding(.vertical, 6)
         .fixedSize()
         .background(
-            Capsule(style: .continuous)
-                .fill(HUDChrome.background)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(HUDChrome.border, lineWidth: 0.75)
+            GlassSurfaceBackground(role: .floatingPanel, capsule: true, preferDarkChrome: true)
         )
         .clipShape(Capsule(style: .continuous))
         .environment(\.colorScheme, .dark)
@@ -482,7 +487,13 @@ private struct RecordingHUDView: View {
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .frame(minWidth: 46, alignment: .leading)
-            if settings.allDisplaysParallel {
+            if controller.sessionFormat == .gif {
+                Text("GIF").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(HUDChrome.primaryText)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.16)))
+            } else if settings.allDisplaysParallel {
                 Text(L("所有显示器")).font(.system(size: 11, weight: .medium))
                     .foregroundStyle(HUDChrome.secondaryText)
             }

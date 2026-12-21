@@ -15,6 +15,20 @@ enum ScreenshotAnnotationMode: String, CaseIterable, Identifiable {
     var label: String { self == .window ? L("独立窗口") : L("原地标注") }
 }
 
+enum OCRPresentationMode: String, CaseIterable, Identifiable {
+    case auto, silentCopy, dualPane
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return L("自动")
+        case .silentCopy: return L("静默复制")
+        case .dualPane: return L("双栏窗口")
+        }
+    }
+}
+
 enum TTSProvider: String, CaseIterable, Identifiable {
     case system, mimo
 
@@ -74,6 +88,10 @@ final class AppSettings: ObservableObject {
         static let onboardingSkipped = "onboardingSkippedPermissions"
         static let fileNamePattern = "fileNamePattern"
         static let appLanguage = "appLanguage"
+        static let interfaceMaterial = "interfaceMaterial"
+        static let selectionTranslateEnabled = "selectionTranslateEnabled"
+        static let ocrPresentation = "ocrPresentationMode"
+        static let ocrLayout = "ocrLayoutMode"
         static let translateProvider = "translateProvider"
         static let translateCustomFormat = "translateCustomFormat"
         static let translateBaseURL = "translateBaseURL"
@@ -200,6 +218,27 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    // 界面材质：悬浮条、设置与翻译窗口即时跟随，系统降低透明度时自动回退实色。
+    @Published var interfaceMaterial: InterfaceMaterial = .frosted {
+        didSet {
+            d.set(interfaceMaterial.rawValue, forKey: Keys.interfaceMaterial)
+            NotificationCenter.default.post(name: .interfaceMaterialDidChange, object: nil)
+        }
+    }
+
+    // 划词翻译：选中文字后显示悬浮译标（需辅助功能权限）；全局快捷键单独由 HotKeyAction 注册。
+    @Published var selectionTranslateEnabled = true {
+        didSet { d.set(selectionTranslateEnabled, forKey: Keys.selectionTranslateEnabled) }
+    }
+
+    // OCR：结果展示策略与默认排版方式。
+    @Published var ocrPresentation: OCRPresentationMode = .auto {
+        didSet { d.set(ocrPresentation.rawValue, forKey: Keys.ocrPresentation) }
+    }
+    @Published var ocrLayout: OCR.LayoutMode = .mergeParagraphs {
+        didSet { d.set(ocrLayout.rawValue, forKey: Keys.ocrLayout) }
+    }
+
     // 翻译
     @Published var translateProvider: TranslateProvider = .deepSeek { didSet { d.set(translateProvider.rawValue, forKey: Keys.translateProvider) } }
     /// 自定义服务商的接口格式
@@ -217,7 +256,7 @@ final class AppSettings: ObservableObject {
     @Published var translateAPIKey = "" { didSet { storeObfuscated(translateAPIKey, key: Keys.translateAPIKeyObf) } }
     @Published var translateCustomAPIKey = "" { didSet { storeObfuscated(translateCustomAPIKey, key: Keys.translateCustomAPIKeyObf) } }
     @Published var translateSourceLang = TranslateLanguage.auto.rawValue { didSet { d.set(translateSourceLang, forKey: Keys.translateSourceLang) } }
-    @Published var translateTargetLang = TranslateLanguage.zhHans.rawValue { didSet { d.set(translateTargetLang, forKey: Keys.translateTargetLang) } }
+    @Published var translateTargetLang = TranslateLanguage.mutual.rawValue { didSet { d.set(translateTargetLang, forKey: Keys.translateTargetLang) } }
 
     // 字幕配音（TTS）
     @Published var ttsProvider: TTSProvider = .system { didSet { d.set(ttsProvider.rawValue, forKey: Keys.ttsProvider) } }
@@ -321,6 +360,20 @@ final class AppSettings: ObservableObject {
         if let s = d.string(forKey: Keys.fileNamePattern) { fileNamePattern = s }
         if let raw = d.string(forKey: Keys.appLanguage), let language = AppLanguage(rawValue: raw) {
             appLanguage = language
+        }
+        if let raw = d.string(forKey: Keys.interfaceMaterial), let material = InterfaceMaterial(rawValue: raw) {
+            interfaceMaterial = material
+        }
+        if d.object(forKey: Keys.selectionTranslateEnabled) != nil {
+            selectionTranslateEnabled = d.bool(forKey: Keys.selectionTranslateEnabled)
+        } else {
+            selectionTranslateEnabled = true
+        }
+        if let raw = d.string(forKey: Keys.ocrPresentation), let mode = OCRPresentationMode(rawValue: raw) {
+            ocrPresentation = mode
+        }
+        if let raw = d.string(forKey: Keys.ocrLayout), let mode = OCR.LayoutMode(rawValue: raw) {
+            ocrLayout = mode
         }
         if let raw = d.string(forKey: Keys.translateProvider), let p = TranslateProvider(rawValue: raw) { translateProvider = p }
         if let raw = d.string(forKey: Keys.translateCustomFormat), let f = CustomAPIFormat(rawValue: raw) { translateCustomFormat = raw }
@@ -436,7 +489,7 @@ final class AppSettings: ObservableObject {
             apiKey: activeTranslateAPIKey,
             model: activeTranslateModel,
             source: TranslateLanguage(rawValue: translateSourceLang) ?? .auto,
-            target: TranslateLanguage(rawValue: translateTargetLang) ?? .zhHans,
+            target: TranslateLanguage(rawValue: translateTargetLang) ?? .mutual,
             style: TranslateStyle(rawValue: translateStyle) ?? .natural,
             format: translateProvider == .deepSeek ? .openAIChat
                 : (CustomAPIFormat(rawValue: translateCustomFormat) ?? .openAIChat)
