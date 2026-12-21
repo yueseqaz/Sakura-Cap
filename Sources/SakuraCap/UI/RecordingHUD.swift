@@ -222,7 +222,8 @@ private struct RecordingHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
+        // 紧凑间距：英文 ready 态控件较多，也要能放进 1024pt 宽屏幕并保持真正居中。
+        HStack(spacing: 6) {
             WindowDragHandle()
                 .frame(width: 14, height: 22)
                 .help(L("拖动移动"))
@@ -268,7 +269,7 @@ private struct RecordingHUDView: View {
                 EmptyView()
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .fixedSize()
         .background(
